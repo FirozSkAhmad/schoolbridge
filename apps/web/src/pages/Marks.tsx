@@ -6,11 +6,11 @@ import { useApi } from '../lib/hooks';
 import { Empty, ErrorBox, Modal, Notice, PageHeader, Spinner, StatusBadge, fmtDateTime } from '../components/ui';
 
 export function MarksPage() {
-  const { me, has } = useAuth();
+  const { can, sectionsFor } = useAuth();
   const exams = useApi<any[]>('/exams');
   const uploads = useApi<any[]>('/marks/uploads');
   const [creating, setCreating] = useState(false);
-  const uploadSections = me!.scope.all ? me!.sections : me!.sections.filter((s) => me!.scope.classSectionIds.includes(s.id));
+  const uploadSections = sectionsFor('marks.upload');
 
   return (
     <div>
@@ -18,7 +18,7 @@ export function MarksPage() {
         title="Marks"
         subtitle="Upload from Excel, check, then publish. Parents only see published results."
         actions={
-          has('admin') && (
+          can('exams.manage') && (
             <button className="btn-secondary" onClick={() => setCreating(true)}>
               New exam
             </button>
@@ -106,7 +106,7 @@ function UploadPanel({ exams, sections }: { exams: any[]; sections: any[] }) {
     }
   }
 
-  if (!exams.length) return <Notice>Ask the admin to create an exam first.</Notice>;
+  if (!exams.length) return <Notice>Ask your principal to create an exam first.</Notice>;
   return (
     <div className="card">
       <h2 className="mb-3 font-semibold">Upload marks</h2>
@@ -212,7 +212,7 @@ function ExamForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
 
 export function MarksUploadDetail() {
   const { id } = useParams();
-  const { me } = useAuth();
+  const { canIn } = useAuth();
   const { data, error, loading, reload } = useApi<any>(`/marks/uploads/${id}`);
   const [err, setErr] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
@@ -222,8 +222,9 @@ export function MarksUploadDetail() {
   const u = data.upload;
   const p = data.preview;
   const sectionId = u.sectionId._id;
-  const canVerify = me!.scope.all || me!.scope.floorSectionIds.includes(sectionId);
-  const canUpload = me!.scope.all || me!.scope.classSectionIds.includes(sectionId);
+  const canVerify = canIn('marks.verify', sectionId);
+  const canPublish = canIn('marks.publish', sectionId);
+  const canUpload = canIn('marks.upload', sectionId);
 
   const act = async (path: string, body?: any) => {
     setErr(null);
@@ -261,17 +262,17 @@ export function MarksUploadDetail() {
                 Mark verified
               </button>
             )}
-            {canVerify && ['submitted', 'verified'].includes(u.status) && (
-              <>
-                <button className="btn-secondary" onClick={() => setRejecting(true)}>
-                  Send back
-                </button>
-                <button className="btn-primary" onClick={() => confirm('Publish these results? Parents will get a WhatsApp message.') && act('publish')}>
-                  Publish to parents
-                </button>
-              </>
+            {(canVerify || canPublish) && ['submitted', 'verified'].includes(u.status) && (
+              <button className="btn-secondary" onClick={() => setRejecting(true)}>
+                Send back
+              </button>
             )}
-            {canVerify && u.status === 'published' && (
+            {canPublish && ['submitted', 'verified'].includes(u.status) && (
+              <button className="btn-primary" onClick={() => confirm('Publish these results? Parents will get a WhatsApp message.') && act('publish')}>
+                Publish to parents
+              </button>
+            )}
+            {canPublish && u.status === 'published' && (
               <button className="btn-danger" onClick={() => confirm('Hide these results from parents?') && act('unpublish', { comment: 'Unpublished from dashboard' })}>
                 Unpublish
               </button>

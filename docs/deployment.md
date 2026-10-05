@@ -2,39 +2,40 @@
 
 One pilot school fits comfortably in the cheapest paid tiers, around ₹2,000–4,000 a month in total.
 
-## A demo link in five minutes (free)
+## Up and running in five minutes (free)
 
-`render.yaml` sets up a self-contained demo: one free Render web service that runs the staff app, the API, the queue worker and its own in-memory MongoDB loaded with the demo school, plus a free Redis. There is nothing to fill in.
+`render.yaml` sets up one free Render web service that runs the staff app, the API and the queue worker, plus a free Redis. There is nothing to fill in.
 
 1. Open [render.com/deploy?repo=https://github.com/FirozSkAhmad/schoolbridge](https://render.com/deploy?repo=https://github.com/FirozSkAhmad/schoolbridge), or in the [Render dashboard](https://dashboard.render.com) choose **New → Blueprint** and pick the repository. Render may ask you to connect GitHub and allow it to see the repository first.
-2. Click **Apply** (Render calls it **Deploy Blueprint** on some screens). The first build takes a few minutes.
-3. Open the address Render shows, like `https://schoolbridge-demo.onrender.com`. The login page has one-tap buttons for the principal, a floor in-charge, a class teacher and the first-period teacher, and a link to the parent WhatsApp simulator.
+2. Click **Apply** (Render calls it **Deploy Blueprint** on some screens). The first build takes a few minutes. After that, every push to `main` redeploys on its own.
+3. Open the address Render shows, like `https://schoolbridge-demo.onrender.com`, and tap **Register your school**. The principal's home page then walks through school details, floors, classes, staff, class teachers and students.
 
-What to know about the demo:
+Until a database is connected, the server keeps everything in a built-in database that is **cleared whenever it restarts**, and the principal sees a red warning across the top. Connect one before entering real students:
 
-- **The data is made up** (Sunrise Public School, 200 students, three weeks of history) and **resets whenever the server restarts**.
-- **WhatsApp is in test mode.** Nothing reaches a real phone. Messages show up in the parent simulator. Its **Send waiting absence alerts now** button skips the 10-minute grace window.
-- **The free plan sleeps** after 15 minutes without visitors. The next visit wakes it in about a minute and starts a fresh demo. Before showing it to a principal, open it once to wake it up.
+## Keeping the data: a free MongoDB Atlas database
+
+1. Sign in at [cloud.mongodb.com](https://cloud.mongodb.com) → **Create** a cluster → **M0 (free)**, provider AWS, region **Mumbai (ap-south-1)** so student data stays in India.
+2. **Database Access** → **Add new database user** → pick a username and click **Autogenerate secure password**. Keep that password somewhere safe.
+3. **Network Access** → **Add IP address** → **Allow access from anywhere** (`0.0.0.0/0`). Render's outbound IPs change; the password is what protects the database.
+4. **Connect → Drivers** → copy the connection string, put the password in, and add the database name before the `?`: `mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/schoolbridge?retryWrites=true&w=majority`
+5. In Render → the **schoolbridge-demo** service → **Environment** → **Add environment variable**: key `MONGODB_URI`, value the string from step 4 → **Save, rebuild and deploy**.
+
+Once it is back up the red warning is gone. Register the school again (the built-in database was cleared) and everything from then on is kept.
+
+The free plan **sleeps** after 15 minutes without visitors; the next visit wakes it in about a minute. Fine for trying it out and for training staff.
 
 ## Going live with a real school
 
-A real school needs a database that keeps its data, a Redis that never loses queued alerts, and a server that never sleeps. Change `render.yaml` like this (or ask for it to be done):
+A real school also needs a Redis that never loses queued alerts and a server that never sleeps. In `render.yaml`:
 
-- web service: `plan: starter`, `buildCommand: npm ci --include=dev && npm run build`, remove `DEMO_MODE`, add `MONGODB_URI` with `sync: false`, and add the `WHATSAPP_*` variables from [meta-setup.md](meta-setup.md) with `sync: false` (with `WHATSAPP_VERIFY_TOKEN` as `generateValue: true`).
+- web service: `plan: starter`, and add the `WHATSAPP_*` variables from [meta-setup.md](meta-setup.md) with `sync: false` (with `WHATSAPP_VERIFY_TOKEN` as `generateValue: true`). Remove `EMBEDDED_DB` and the `db:prepare` step from the build command so a missing `MONGODB_URI` stops the server instead of starting it empty.
 - Redis: `plan: starter`, which keeps data on disk.
 
-Then:
+To create a school without the public sign-up (set `ALLOW_SCHOOL_SIGNUP=false`), use the service's **Shell** tab:
 
-1. **MongoDB Atlas** ([cloud.mongodb.com](https://cloud.mongodb.com)) → **Create** a cluster → provider AWS, region **Mumbai (ap-south-1)** so student data stays in India. M0 (free) is fine to start.
-   - **Database Access** → add a user with a long generated password.
-   - **Network Access** → **Allow access from anywhere** (`0.0.0.0/0`). Render's outbound IPs change; the password is what protects the database.
-   - **Connect → Drivers** → copy the connection string, put the password in, and add the database name before the `?`: `mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/schoolbridge?retryWrites=true&w=majority`
-2. In Render, paste the Atlas string into `MONGODB_URI` when the Blueprint asks for it. Leave the `WHATSAPP_*` ones empty for now.
-3. Create the school and its first admin from the service's **Shell** tab:
-   ```bash
-   npm run bootstrap:prod -w @schoolbridge/api -- --school "Sunrise Public School" --code SUNRISE --admin "Your Name" --phone 98XXXXXXXX --password 'a-long-password'
-   ```
-4. Log in, then **Setup** (floors, classes, staff) → **Students → Import from Excel**.
+```bash
+npm run bootstrap:prod -w @schoolbridge/api -- --school "Sunrise Public School" --code SUNRISE --admin "Your Name" --phone 98XXXXXXXX --password 'a-long-password'
+```
 
 Then follow [meta-setup.md](meta-setup.md) to turn on real WhatsApp. The webhook URL is `https://<your-render-address>/webhooks/whatsapp`, and the verify token is in the service's **Environment** tab.
 
@@ -49,7 +50,13 @@ npm run whatsapp:prod -w @schoolbridge/api -- test +9198XXXXXXXX
 
 ## Environment reference
 
-Everything is in `.env.example`. In production the server refuses to start with the default dev JWT secrets (the blueprint generates real ones), and the parent simulator does not exist unless `DEMO_MODE=true` or `ENABLE_DEV_ROUTES=true`, and only ever with `WHATSAPP_MODE=mock`. `DEMO_MODE` never reads `MONGODB_URI`, so it cannot touch a real school's database.
+Everything is in `.env.example`. The ones that matter on a host:
+
+- `MONGODB_URI`: the school's database. In production the server refuses to start without it unless `EMBEDDED_DB=true`.
+- `EMBEDDED_DB=true`: with `MONGODB_URI` empty, run a built-in MongoDB that is wiped on restart. Ignored once `MONGODB_URI` is set.
+- `ALLOW_SCHOOL_SIGNUP`: `true` (default) shows **Register your school** on the login page. Set `false` to add schools only with `bootstrap:prod`.
+- `JWT_SECRET`, `JWT_REFRESH_SECRET`: the server refuses to start in production with the dev defaults (the blueprint generates real ones).
+- `WHATSAPP_MODE`: `mock` sends nothing and shows staff a **WhatsApp preview** instead; `cloud` sends for real. The preview only exists in `mock` mode, needs a login, and only shows parents of the classes that person can see.
 
 ## Running it elsewhere
 

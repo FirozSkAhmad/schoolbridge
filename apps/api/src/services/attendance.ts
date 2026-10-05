@@ -1,9 +1,9 @@
 import type { Types } from 'mongoose';
-import { formatDateLong, sectionLabel, todayIn, type AttendanceStatus } from '@schoolbridge/shared';
+import { compareSections, formatDateLong, sectionLabel, todayIn, type AttendanceStatus } from '@schoolbridge/shared';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { AttendanceRecord, AttendanceSession, Guardian, School, Section, Student, audit, type SchoolDoc } from '../models/index.js';
-import { rolesForSection, type AuthContext } from '../middleware/auth.js';
+import { canIn, grantFilter, type AuthContext } from '../middleware/auth.js';
 import { queueMessage } from './messaging.js';
 import { enqueue, jobIdFor, queue } from './queue.js';
 import { template } from './whatsapp/templates.js';
@@ -53,18 +53,17 @@ export async function loadSectionAttendance(a: AuthContext, sectionId: string, d
 }
 
 export function assertCanTake(a: AuthContext, sectionId: string, isToday: boolean) {
-  const roles = rolesForSection(a, sectionId);
-  if (!roles.size) throw forbidden('This section is not assigned to you');
-  if (!isToday && !roles.has('admin')) throw forbidden('Only an admin can take attendance for another day');
+  const take = canIn(a, 'attendance.take', sectionId);
+  const correct = canIn(a, 'attendance.correct', sectionId);
+  if (!take && !correct) throw forbidden('This class is not assigned to you');
+  if (!isToday && !a.access['attendance.correct']?.all) throw forbidden('Only someone who can correct attendance for the whole school can change another day');
 }
 
 /** Can this user change a submitted record? (blueprint §4) */
 export function canEditSubmitted(a: AuthContext, sectionId: string, isToday: boolean, alertsAt?: Date | null, now = new Date()) {
-  const roles = rolesForSection(a, sectionId);
-  if (roles.has('admin')) return true;
-  if (isToday && (roles.has('floor_incharge') || roles.has('class_teacher'))) return true;
-  if (roles.has('period_teacher') && isToday && alertsAt && now < alertsAt) return true;
-  return false;
+  if (canIn(a, 'attendance.correct', sectionId) && (isToday || a.access['attendance.correct']!.all)) return true;
+  // Whoever took it can still fix a mistake before the alerts go out.
+  return canIn(a, 'attendance.take', sectionId) && isToday && Boolean(alertsAt && now < alertsAt);
 }
 
 interface RecordInput {
@@ -203,7 +202,7 @@ export async function correctRecord(a: AuthContext, recordId: string, status: At
   if (session?.status === 'draft') {
     assertCanTake(a, String(rec.sectionId), isToday);
   } else if (!canEditSubmitted(a, String(rec.sectionId), isToday, session?.alertsAt)) {
-    throw forbidden('You can no longer change this attendance. Ask the class teacher or admin.');
+    throw forbidden('You can no longer change this attendance. Ask the class teacher or principal.');
   }
   if (rec.status === status) return rec;
   const before = rec.status;
@@ -266,8 +265,7 @@ export async function processAbsenceAlert(recordId: string) {
 /** Dashboard tiles for the sections in scope. */
 export async function attendanceOverview(a: AuthContext, dateIn?: string) {
   const { date, isToday } = resolveDate(a.school, dateIn);
-  const sectionQuery = a.scope.all ? { schoolId: a.school._id } : { schoolId: a.school._id, _id: { $in: a.scope.sectionIds } };
-  const sections = await Section.find(sectionQuery).lean();
+  const sections = await Section.find({ schoolId: a.school._id, ...grantFilter(a, 'dashboard.view', '_id') }).lean();
   const ids = sections.map((s) => s._id);
   const [students, sessions] = await Promise.all([
     Student.find({ schoolId: a.school._id, sectionId: { $in: ids }, active: true }, 'sectionId').lean(),
@@ -280,7 +278,7 @@ export async function attendanceOverview(a: AuthContext, dateIn?: string) {
   const pastCutoff = !isToday || nowHHMM(a.school.timezone ?? 'Asia/Kolkata') >= cutoff;
 
   const tiles = sections
-    .sort((x, y) => Number(x.grade) - Number(y.grade) || x.name.localeCompare(y.name))
+    .sort(compareSections)
     .map((s) => {
       const sess = bySection.get(String(s._id));
       const submitted = sess && sess.status !== 'draft';

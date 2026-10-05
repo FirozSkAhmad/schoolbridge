@@ -4,15 +4,15 @@ import { connectDb, disconnectDb } from '../src/lib/db.js';
 import { closeRedis, redis } from '../src/lib/redis.js';
 import { closeQueues } from '../src/services/queue.js';
 import { startWorkers, stopWorkers } from '../src/jobs/index.js';
-import { seedDemo } from '../src/services/demoData.js';
+import { seedSampleSchool } from '../src/services/sampleSchool.js';
 
 export const app = createApp();
-export type Seed = Awaited<ReturnType<typeof seedDemo>>;
+export type Seed = Awaited<ReturnType<typeof seedSampleSchool>>;
 
 export async function setup(): Promise<Seed> {
   await connectDb();
   await redis().flushdb();
-  const seed = await seedDemo();
+  const seed = await seedSampleSchool();
   startWorkers();
   return seed;
 }
@@ -24,8 +24,8 @@ export async function teardown() {
   await disconnectDb();
 }
 
-export async function login(phone: string) {
-  const res = await request(app).post('/api/v1/auth/password').send({ phone, password: 'demo1234' });
+export async function login(phone: string, password = 'demo1234') {
+  const res = await request(app).post('/api/v1/auth/password').send({ phone, password });
   if (res.status !== 200) throw new Error(`login failed for ${phone}: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body.accessToken as string;
 }
@@ -36,6 +36,7 @@ export function api(token: string) {
     get: (url: string) => auth(request(app).get(`/api/v1${url}`)),
     post: (url: string, body?: object) => auth(request(app).post(`/api/v1${url}`)).send(body ?? {}),
     put: (url: string, body?: object) => auth(request(app).put(`/api/v1${url}`)).send(body ?? {}),
+    delete: (url: string) => auth(request(app).delete(`/api/v1${url}`)),
     patch: (url: string, body?: object) => auth(request(app).patch(`/api/v1${url}`)).send(body ?? {}),
     upload: (url: string, fields: Record<string, string>, file: Buffer, name: string) => {
       let r = auth(request(app).post(`/api/v1${url}`));

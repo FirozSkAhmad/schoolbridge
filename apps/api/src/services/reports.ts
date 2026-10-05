@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { dateRange, daysInMonth, formatDateShort, percent, sectionLabel, todayIn } from '@schoolbridge/shared';
+import { compareSections, dateRange, daysInMonth, formatDateShort, percent, sectionLabel, todayIn } from '@schoolbridge/shared';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { AttendanceRecord, AttendanceSession, Exam, Guardian, Mark, MessageLog, Notice, Section, Student } from '../models/index.js';
-import type { AuthContext } from '../middleware/auth.js';
+import { assertCan, canIn, grantFilter, type AuthContext } from '../middleware/auth.js';
 import { nowHHMM } from './attendance.js';
 import { audienceSectionIds, withLiveStats } from './notices.js';
 
@@ -23,15 +23,14 @@ const fmtTime = (d: Date | null | undefined, tz: string) =>
   d ? new Date(d).toLocaleTimeString('en-IN', { timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true }).toUpperCase() : '';
 
 async function scopedSections(a: AuthContext, f: z.infer<typeof Filters>) {
-  const q: Record<string, unknown> = { schoolId: a.school._id };
-  if (!a.scope.all) q._id = { $in: a.scope.sectionIds };
+  const q: Record<string, unknown> = { schoolId: a.school._id, ...grantFilter(a, 'reports.view', '_id') };
   if (f.floorId) q.floorId = f.floorId;
   if (f.sectionId) {
-    if (!a.scope.all && !a.scope.sectionIds.includes(f.sectionId)) throw forbidden('This section is not assigned to you');
+    if (!canIn(a, 'reports.view', f.sectionId)) throw forbidden('This class is not assigned to you');
     q._id = f.sectionId;
   }
   const sections = await Section.find(q).lean();
-  return sections.sort((x, y) => Number(x.grade) - Number(y.grade) || x.name.localeCompare(y.name));
+  return sections.sort(compareSections);
 }
 
 async function primaryPhones(studentIds: unknown[]) {
@@ -43,12 +42,9 @@ async function primaryPhones(studentIds: unknown[]) {
   return map;
 }
 
-/** Period teachers only see today's daily summary for their sections (blueprint §4). */
-export function assertReportAllowed(a: AuthContext, name: string, q: Record<string, unknown>) {
-  const onlyPeriod = a.roles.every((r) => r === 'period_teacher');
-  if (!onlyPeriod) return;
-  const today = todayIn(a.school.timezone ?? 'Asia/Kolkata');
-  if (name !== 'daily' || (q.date && q.date !== today)) throw forbidden('You can see today’s attendance summary for your sections only');
+/** Every report covers only the classes the viewer's reports power reaches. */
+export function assertReportAllowed(a: AuthContext) {
+  assertCan(a, 'reports.view');
 }
 
 // ---------- Daily attendance summary ----------
@@ -294,8 +290,7 @@ export async function messageReport(a: AuthContext, query: unknown): Promise<Rep
   const from = q.from ?? to;
   const start = new Date(`${from}T00:00:00+05:30`);
   const end = new Date(`${to}T23:59:59.999+05:30`);
-  const filter: Record<string, unknown> = { schoolId: a.school._id, 'timestamps.queued': { $gte: start, $lte: end } };
-  if (!a.scope.all) filter.sectionId = { $in: a.scope.sectionIds };
+  const filter: Record<string, unknown> = { schoolId: a.school._id, 'timestamps.queued': { $gte: start, $lte: end }, ...grantFilter(a, 'reports.view') };
   if (q.status) filter.status = q.status;
   if (q.type) filter.type = q.type;
   else filter.type = { $nin: ['bot_reply', 'otp'] };
@@ -330,8 +325,9 @@ export async function noticeReach(a: AuthContext, query: unknown): Promise<Repor
     };
   }
   let notices = await Notice.find(filter).sort({ publishedAt: -1 }).limit(500).lean();
-  if (!a.scope.all) {
-    const mine = new Set(a.scope.sectionIds);
+  const reach = a.access['reports.view']!;
+  if (!reach.all) {
+    const mine = new Set(reach.sectionIds);
     const visible = [];
     for (const n of notices) {
       const secs = await audienceSectionIds(a.school._id, n.audience as any);

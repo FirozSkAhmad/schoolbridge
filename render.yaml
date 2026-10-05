@@ -1,19 +1,23 @@
-# Render Blueprint for the hosted demo: Dashboard → New → Blueprint → pick this repo → Apply.
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo → Apply.
 # Or open https://render.com/deploy?repo=https://github.com/FirozSkAhmad/schoolbridge
 #
-# One free web service runs the API, the queue worker, the staff app and an in-memory MongoDB
-# loaded with the demo school (DEMO_MODE). A free Redis holds the queue. Nothing to fill in.
-# WhatsApp stays in test mode and the parent simulator is on. The demo resets on every restart.
+# One free web service runs the API, the queue worker and the staff app, plus a free Redis for the queue.
+# The principal opens the address, taps "Register your school" and sets everything up from there.
 #
-# For a real school, see "Going live" in docs/deployment.md.
+# Keeping the data: add MONGODB_URI (a free MongoDB Atlas cluster is enough) in the service's
+# Environment tab. Until then the server uses a built-in database that is cleared on every restart,
+# and the dashboard shows a red warning to the principal. See docs/deployment.md.
+#
+# WhatsApp stays in test mode (nothing reaches real phones) until the WHATSAPP_* values are set.
 
 services:
   - type: web
-    name: schoolbridge-demo
+    name: schoolbridge-demo # renaming creates a new service at a new address
     runtime: node
     region: singapore # closest Render region to India
     plan: free # sleeps after 15 idle minutes; the first visit after that takes about a minute
-    buildCommand: npm ci --include=dev && npm run build && npm run demo:prepare -w @schoolbridge/api
+    # db:prepare downloads the built-in database for when MONGODB_URI is empty.
+    buildCommand: npm ci --include=dev && npm run build && npm run db:prepare -w @schoolbridge/api
     startCommand: npm run start
     healthCheckPath: /health
     envVars:
@@ -21,8 +25,8 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
-      - key: DEMO_MODE
-        value: "true"
+      - key: EMBEDDED_DB
+        value: "true" # only used while MONGODB_URI is empty
       - key: WHATSAPP_MODE
         value: mock
       - key: INLINE_WORKER

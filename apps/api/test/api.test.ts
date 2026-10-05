@@ -16,7 +16,7 @@ const sec = (label: string) => seed.sections.find((s) => `${s.grade}-${s.name}` 
 beforeAll(async () => {
   seed = await setup();
   [adminT, teacher5BT, teacher1AT, periodT, floorFirstT, floorGroundT] = await Promise.all(
-    ['9000000001', '9000000015', '9000000010', '9000000020', '9000000003', '9000000002'].map(login),
+    ['9000000001', '9000000015', '9000000010', '9000000020', '9000000003', '9000000002'].map((p) => login(p)),
   );
 });
 afterAll(teardown);
@@ -30,7 +30,8 @@ describe('auth', () => {
     expect(bad.status).toBe(401);
     const ok = await request(app).post('/api/v1/auth/otp/verify').send({ phone: '+919000000001', code: r1.body.devCode });
     expect(ok.status).toBe(200);
-    expect(ok.body.user.roles).toContain('admin');
+    const me = await api(ok.body.accessToken).get('/me');
+    expect(me.body.role.key).toBe('principal');
     const refreshed = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: ok.body.refreshToken });
     expect(refreshed.body.accessToken).toBeTruthy();
   });
@@ -52,9 +53,114 @@ describe('auth', () => {
     expect(floor.body.sections.map((s: any) => `${s.grade}-${s.name}`)).toEqual(['4-A', '5-A', '5-B']);
   });
 
-  it('only lets admins change setup', async () => {
+  it('only lets the principal change setup', async () => {
     expect((await api(teacher5BT).post('/floors', { name: 'Roof' })).status).toBe(403);
     expect((await api(adminT).post('/floors', { name: 'Second floor' })).status).toBe(201);
+  });
+});
+
+describe('school setup, roles and staff', () => {
+  let newT: string;
+
+  it('lets a principal register a new school that starts empty', async () => {
+    const res = await request(app)
+      .post('/api/v1/auth/register')
+      .send({ schoolName: 'Green Valley High School', city: 'Guntur', principalName: 'Mr. Prasad', phone: '98480 22222', password: 'valley-pass-1' });
+    expect(res.status).toBe(201);
+    newT = res.body.accessToken;
+    const me = await api(newT).get('/me');
+    expect(me.body.role.key).toBe('principal');
+    expect(me.body.school.code).toBe('GREEN');
+    expect(me.body.access['roles.manage'].all).toBe(true);
+    expect(me.body.sections).toEqual([]);
+    const roles = await api(newT).get('/roles');
+    expect(roles.body.map((r: any) => r.key)).toEqual(['principal', 'floor_incharge', 'teacher']);
+    const progress = await api(newT).get('/setup/progress');
+    expect(progress.body).toMatchObject({ floors: 0, sections: 0, staff: 1, students: 0 });
+    // Nothing from another school leaks in.
+    expect((await api(newT).get(`/attendance/sections/${sec('5-B')._id}`)).status).toBe(404);
+    expect((await api(newT).get('/dev/whatsapp/parents')).body).toEqual([]);
+  });
+
+  it('builds floors and classes, then adds staff with roles and assignments', async () => {
+    const floor = await api(newT).post('/floors', { name: 'Ground floor' });
+    expect(floor.status).toBe(201);
+    const bulk = await api(newT).post('/sections/bulk', { grades: ['1', '2'], names: ['A', 'B'], floorId: floor.body._id });
+    expect(bulk.body).toEqual({ created: 4, skipped: 0 });
+    expect((await api(newT).post('/sections/bulk', { grades: ['1'], names: ['a'] })).body).toEqual({ created: 0, skipped: 1 });
+    const sections = (await api(newT).get('/sections')).body;
+    const roles = (await api(newT).get('/roles')).body;
+    const role = (key: string) => roles.find((r: any) => r.key === key)._id;
+
+    const incharge = await api(newT).post('/staff', { name: 'Ms. Lata', phone: '9848033333', roleId: role('floor_incharge'), password: 'first-pass-1', inchargeOf: [floor.body._id] });
+    expect(incharge.status).toBe(201);
+    expect(incharge.body.inchargeOf[0].name).toBe('Ground floor');
+    const teacher = await api(newT).post('/staff', { name: 'Mr. Ravi', phone: '9848044444', roleId: role('teacher'), password: 'first-pass-2', classTeacherOf: sections[0]._id });
+    expect(teacher.body.classTeacherOf[0].label).toBe('1-A');
+    expect((await api(newT).post('/staff', { name: 'Copy', phone: '98480 44444', roleId: role('teacher'), password: 'first-pass-3' })).status).toBe(409);
+
+    // The floor in-charge picks a subject teacher for a class on their floor, but cannot rename it.
+    const lata = await login('9848033333', 'first-pass-1');
+    const lataMe = await api(lata).get('/me');
+    expect(lataMe.body.user.mustChangePassword).toBe(true);
+    expect(lataMe.body.sections).toHaveLength(4);
+    expect((await api(lata).put(`/sections/${sections[1]._id}`, { teachers: [{ userId: teacher.body.id, subject: 'English' }] })).status).toBe(200);
+    expect((await api(lata).put(`/sections/${sections[1]._id}`, { name: 'Z' })).status).toBe(403);
+    expect((await api(lata).post('/roles', { name: 'Helper', grants: [] })).status).toBe(403);
+
+    // The teacher can now take attendance in both classes, and correct only their own.
+    const ravi = await login('9848044444', 'first-pass-2');
+    const mine = await api(ravi).get('/attendance/mine');
+    expect(mine.body.sections.map((s: any) => s.label)).toEqual(['1-A', '1-B']);
+    expect(mine.body.sections[0].classTeacher).toBe(true);
+    expect((await api(ravi).put('/me/password', { password: 'my-own-pass' })).status).toBe(200);
+    expect((await api(ravi).put('/me/password', { password: 'another-pass' })).status).toBe(400);
+  });
+
+  it('lets the principal create a role with chosen powers', async () => {
+    const office = await api(newT).post('/roles', {
+      name: 'Office staff',
+      grants: [
+        { permission: 'students.manage', reach: 'own' },
+        { permission: 'reports.view', reach: 'school' },
+        { permission: 'staff.manage', reach: 'school' },
+      ],
+    });
+    expect(office.status).toBe(201);
+    // Whole-school-only powers are stored as whole school.
+    expect(office.body.grants.find((g: any) => g.permission === 'students.manage').reach).toBe('school');
+    expect((await api(newT).post('/roles', { name: 'office STAFF', grants: [] })).status).toBe(400);
+    await api(newT).post('/staff', { name: 'Mrs. Office', phone: '9848055555', roleId: office.body._id, password: 'office-pass-1' });
+    const officeT = await login('9848055555', 'office-pass-1');
+    expect((await api(officeT).get('/students/import/template')).status).toBe(200);
+    expect((await api(officeT).post('/floors', { name: 'Roof' })).status).toBe(403);
+    // They can add staff, but never with more powers than their own.
+    const roles = (await api(officeT).get('/roles')).body;
+    expect(roles.find((r: any) => r.key === 'principal').assignable).toBe(false);
+    const principalRole = roles.find((r: any) => r.key === 'principal')._id;
+    expect((await api(officeT).post('/staff', { name: 'Sneaky', phone: '9848066666', roleId: principalRole, password: 'sneaky-pass' })).status).toBe(403);
+    expect((await api(officeT).post('/staff', { name: 'Clerk', phone: '9848066666', roleId: office.body._id, password: 'clerk-pass-1' })).status).toBe(201);
+    // The principal role cannot be weakened, built-in roles cannot be deleted, and roles in use stay.
+    expect((await api(newT).put(`/roles/${principalRole}`, { grants: [] })).status).toBe(400);
+    expect((await api(newT).delete(`/roles/${roles.find((r: any) => r.key === 'teacher')._id}`)).status).toBe(400);
+    expect((await api(newT).delete(`/roles/${office.body._id}`)).status).toBe(400);
+  });
+
+  it('keeps the principal from locking themselves out', async () => {
+    const me = (await api(newT).get('/me')).body;
+    const teacherRole = (await api(newT).get('/roles')).body.find((r: any) => r.key === 'teacher')._id;
+    expect((await api(newT).put(`/staff/${me.user.id}`, { roleId: teacherRole })).status).toBe(400);
+    expect((await api(newT).put(`/staff/${me.user.id}`, { active: false })).status).toBe(400);
+  });
+
+  it('keeps the WhatsApp preview behind login and inside the viewer\'s classes', async () => {
+    expect((await request(app).get('/api/v1/dev/whatsapp/parents')).status).toBe(401);
+    const parents = (await api(teacher5BT).get('/dev/whatsapp/parents')).body;
+    const in5B = await Student.find({ sectionId: sec('5-B')._id }, '_id').lean();
+    const expected = await Guardian.countDocuments({ studentIds: { $in: in5B.map((s) => s._id) } });
+    expect(parents).toHaveLength(expected);
+    const outsider = await Guardian.findOne({ studentIds: { $nin: in5B.map((s) => s._id) } });
+    expect((await api(teacher5BT).post('/dev/whatsapp/inbound', { phone: outsider!.phone, text: 'Hi' })).status).toBe(403);
   });
 });
 
@@ -212,7 +318,7 @@ describe('WhatsApp webhook', () => {
 
 describe('parent bot', () => {
   const say = async (phone: string, msg: { text?: string; replyId?: string }) =>
-    (await request(app).post('/api/v1/dev/whatsapp/inbound').send({ phone, ...msg })).body.replies as any[];
+    (await api(adminT).post('/dev/whatsapp/inbound', { phone, ...msg })).body.replies as any[];
 
   it('turns away unknown numbers', async () => {
     const r = await say('9876511111', { text: 'Hi' });
@@ -405,14 +511,16 @@ describe('reports', () => {
   it('scopes reports to the viewer', async () => {
     const daily = await api(floorGroundT).get('/reports/daily');
     expect(daily.body.rows.map((r: any) => r[0]).sort()).toEqual(['1-A', '2-A', '3-A']);
-    expect((await api(periodT).get('/reports/low-attendance')).status).toBe(403);
-    expect((await api(periodT).get('/reports/daily')).status).toBe(200);
-    expect((await api(periodT).get('/messages')).status).toBe(403);
+    // A subject teacher sees reports for the classes they teach, and no class's WhatsApp log.
+    const mine = await api(periodT).get('/reports/daily');
+    expect(mine.body.rows.map((r: any) => r[0])).toEqual(['5-B']);
+    expect((await api(periodT).get(`/reports/daily?sectionId=${sec('5-A')._id}`)).status).toBe(403);
+    expect((await api(periodT).get('/messages')).body.messages).toHaveLength(0);
   });
 
   it('lists failures to call', async () => {
     const log = await MessageLog.findOne({ type: 'notice' });
-    await request(app).post('/api/v1/dev/whatsapp/status').send({ waMessageId: log!.waMessageId, status: 'failed' });
+    await api(adminT).post('/dev/whatsapp/status', { waMessageId: log!.waMessageId, status: 'failed' });
     const res = await api(adminT).get('/messages');
     expect(res.body.callList.length).toBeGreaterThan(0);
     expect(res.body.callList[0].reason).toBe('Message undeliverable');

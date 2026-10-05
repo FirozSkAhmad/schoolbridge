@@ -367,7 +367,7 @@ function SubmittedView({ data, reload }: { data: any; reload: () => void }) {
         )}
       </div>
       <ErrorBox error={error} />
-      {data.canEdit ? <p className="mb-2 text-sm text-slate-500">Made a mistake? Change a student below.</p> : <p className="mb-2 text-sm text-slate-500">Ask the class teacher or admin to make changes now.</p>}
+      {data.canEdit ? <p className="mb-2 text-sm text-slate-500">Made a mistake? Change a student below.</p> : <p className="mb-2 text-sm text-slate-500">Ask the class teacher or principal to make changes now.</p>}
       <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
         {students.map((s) => (
           <div key={s._id} className="flex items-center justify-between px-3 py-2 text-sm">

@@ -20,9 +20,8 @@ const REPORTS = [
 ];
 
 export function ReportsPage() {
-  const { me } = useAuth();
-  const onlyPeriod = me!.user.roles.every((r) => r === 'period_teacher');
-  const available = onlyPeriod ? REPORTS.filter((r) => r.key === 'daily') : REPORTS;
+  const { me, sectionsFor } = useAuth();
+  const available = REPORTS;
   const [params] = useSearchParams();
   const requested = available.find((r) => r.key === params.get('report'))?.key;
   const [key, setKey] = useState(requested ?? available[0].key);
@@ -86,7 +85,7 @@ export function ReportsPage() {
           <div className="card mb-4">
             <p className="mb-3 text-sm text-slate-500">{def.help}</p>
             <div className="flex flex-wrap items-end gap-3">
-              {def.filters.includes('date') && !onlyPeriod && (
+              {def.filters.includes('date') && (
                 <div>
                   <label className="label">Date</label>
                   <input type="date" className="input" value={f.date} onChange={(e) => set('date', e.target.value)} />
@@ -128,7 +127,7 @@ export function ReportsPage() {
                   </select>
                 </div>
               )}
-              {def.filters.includes('floor') && me!.scope.all && (
+              {def.filters.includes('floor') && me!.access['reports.view']?.all && (
                 <div>
                   <label className="label">Floor</label>
                   <select className="input" value={f.floorId ?? ''} onChange={(e) => set('floorId', e.target.value)}>
@@ -146,7 +145,7 @@ export function ReportsPage() {
                   <label className="label">Class</label>
                   <select className="input" value={f.sectionId ?? ''} onChange={(e) => set('sectionId', e.target.value)}>
                     {def.filters.includes('section') ? <option value="">All</option> : <option value="">Choose…</option>}
-                    {me!.sections.map((s) => (
+                    {sectionsFor('reports.view').map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.grade}-{s.name}
                       </option>

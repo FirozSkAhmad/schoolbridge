@@ -1,5 +1,6 @@
 /**
- * Create a real school and its first admin on an empty (or existing) database, without demo data.
+ * Create a real school and its principal from the command line, without sample data. Schools can
+ * also register themselves from the login page unless ALLOW_SCHOOL_SIGNUP=false.
  *
  *   npm run bootstrap -w @schoolbridge/api -- \
  *     --school "Sunrise Public School" --code SUNRISE \
@@ -8,11 +9,11 @@
  * Safe to run twice: an existing school code or admin phone is left as it is.
  * Everything else (floors, classes, staff, students) is done from the admin screens.
  */
-import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { normalizePhone } from '@schoolbridge/shared';
 import { connectDb, disconnectDb } from '../lib/db.js';
 import { School, User } from '../models/index.js';
+import { createSchool } from '../services/school.js';
 
 function arg(name: string) {
   const i = process.argv.indexOf(`--${name}`);
@@ -33,18 +34,14 @@ if (!name || !code || !adminName || !phone || !password || password.length < 8) 
 await connectDb();
 await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).syncIndexes()));
 
-let school = await School.findOne({ code });
-if (school) console.log(`School ${code} already exists: ${school.name}`);
-else {
-  school = await School.create({ name, code });
-  console.log(`✓ Created school ${name} (${code})`);
+const school = await School.findOne({ code });
+if (school) {
+  console.log(`School ${code} already exists: ${school.name}`);
+  const existing = await User.findOne({ schoolId: school._id, phone });
+  if (existing) console.log(`A staff member with ${phone} already exists: ${existing.name}`);
+} else {
+  await createSchool({ name, code, principalName: adminName, phone, password });
+  console.log(`✓ Created school ${name} (${code}) with principal ${adminName} (${phone})`);
 }
-
-const existing = await User.findOne({ schoolId: school._id, phone });
-if (existing) console.log(`A staff member with ${phone} already exists: ${existing.name}`);
-else {
-  await User.create({ schoolId: school._id, name: adminName, phone, roles: ['admin'], passwordHash: await bcrypt.hash(password, 10) });
-  console.log(`✓ Created admin ${adminName} (${phone})`);
-}
-console.log('\nLog in to the staff app with that phone and password, then: Setup → floors and classes → staff → Students → Import.');
+console.log('\nLog in with that phone and password. The home page walks you through floors, classes, staff and students.');
 await disconnectDb();

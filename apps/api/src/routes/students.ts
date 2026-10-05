@@ -5,7 +5,7 @@ import { normalizePhone } from '@schoolbridge/shared';
 import { badRequest, notFound } from '../lib/errors.js';
 import { sendWorkbook } from '../lib/sheets.js';
 import { Guardian, Section, Student, audit } from '../models/index.js';
-import { assertSection, ctx, requireRole, sectionFilter } from '../middleware/auth.js';
+import { assertSection, ctx, requirePermission, sectionFilter } from '../middleware/auth.js';
 import { commitStudentImport, studentTemplate, validateStudentImport } from '../services/studentImport.js';
 
 export const studentsRouter = Router();
@@ -66,7 +66,7 @@ async function linkGuardians(schoolId: unknown, student: any, guardians: z.infer
   student.guardianIds = ids;
 }
 
-studentsRouter.post('/', requireRole('admin'), async (req, res) => {
+studentsRouter.post('/', requirePermission('students.manage'), async (req, res) => {
   const a = ctx(req);
   const body = StudentBody.parse(req.body);
   if (!(await Section.exists({ _id: body.sectionId, schoolId: a.school._id }))) throw badRequest('Unknown section');
@@ -79,7 +79,7 @@ studentsRouter.post('/', requireRole('admin'), async (req, res) => {
   res.status(201).json(student);
 });
 
-studentsRouter.put('/:id', requireRole('admin'), async (req, res) => {
+studentsRouter.put('/:id', requirePermission('students.manage'), async (req, res) => {
   const a = ctx(req);
   const body = StudentBody.partial().parse(req.body);
   const student = await Student.findOne({ _id: req.params.id, schoolId: a.school._id });
@@ -94,7 +94,7 @@ studentsRouter.put('/:id', requireRole('admin'), async (req, res) => {
 });
 
 // Record WhatsApp consent (blueprint §12). source: "form" | "whatsapp" | "admission".
-studentsRouter.post('/guardians/:id/opt-in', requireRole('admin'), async (req, res) => {
+studentsRouter.post('/guardians/:id/opt-in', requirePermission('students.manage'), async (req, res) => {
   const a = ctx(req);
   const { source } = z.object({ source: z.string().default('form') }).parse(req.body ?? {});
   const g = await Guardian.findOneAndUpdate({ _id: req.params.id, schoolId: a.school._id }, { whatsappOptIn: { at: new Date(), source } }, { new: true });
@@ -103,18 +103,18 @@ studentsRouter.post('/guardians/:id/opt-in', requireRole('admin'), async (req, r
 });
 
 // ---------- Bulk import ----------
-studentsRouter.get('/import/template', requireRole('admin'), async (req, res) => {
+studentsRouter.get('/import/template', requirePermission('students.manage'), async (req, res) => {
   const wb = await studentTemplate(ctx(req).school._id);
   await sendWorkbook(res, wb, 'schoolbridge-students-template.xlsx');
 });
 
-studentsRouter.post('/import', requireRole('admin'), upload.single('file'), async (req, res) => {
+studentsRouter.post('/import', requirePermission('students.manage'), upload.single('file'), async (req, res) => {
   const a = ctx(req);
   if (!req.file) throw badRequest('Attach a file');
   res.json(await validateStudentImport(a.school._id, a.user._id, req.file.buffer, req.file.originalname));
 });
 
-studentsRouter.post('/import/:id/commit', requireRole('admin'), async (req, res) => {
+studentsRouter.post('/import/:id/commit', requirePermission('students.manage'), async (req, res) => {
   const a = ctx(req);
   const result = await commitStudentImport(a.school._id, String(req.params.id));
   if (!result) throw notFound('Import not found');

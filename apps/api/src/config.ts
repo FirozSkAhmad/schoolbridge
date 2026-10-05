@@ -8,7 +8,13 @@ const bool = z
 const Env = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
-  MONGODB_URI: z.string().default('mongodb://127.0.0.1:27017/schoolbridge'),
+  // Empty = local MongoDB in development, or the built-in database when EMBEDDED_DB is on.
+  MONGODB_URI: z.string().default(''),
+  // With no MONGODB_URI, run MongoDB inside the server. Data is lost whenever the server restarts,
+  // so this is only for trying SchoolBridge on a free host before a real database is connected.
+  EMBEDDED_DB: bool.default(false),
+  // Let any school register itself from the login page.
+  ALLOW_SCHOOL_SIGNUP: bool.default(true),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   JWT_SECRET: z.string().min(16).default('dev-only-secret-change-me-please'),
   JWT_REFRESH_SECRET: z.string().min(16).default('dev-only-refresh-secret-change-me'),
@@ -36,12 +42,6 @@ const Env = z.object({
 
   // Process queue jobs inside the API process (handy for local dev and tests).
   INLINE_WORKER: bool.default(false),
-  // Expose /api/v1/dev/* helpers (WhatsApp simulator, outbox). Never in production.
-  ENABLE_DEV_ROUTES: bool.default(false),
-  // Self-contained demo for showing SchoolBridge to a school: a throwaway in-memory database
-  // loaded with the demo school, mock WhatsApp and the parent simulator. Resets on every restart
-  // and never touches MONGODB_URI, so it cannot wipe a real school's data.
-  DEMO_MODE: bool.default(false),
   // Serve the built web app (apps/web/dist) from the API, so one service hosts everything.
   // Empty = auto-detect ../web/dist next to the API.
   WEB_DIST_DIR: z.string().default(''),
@@ -59,19 +59,21 @@ if (config.NODE_ENV === 'production') {
   if (config.JWT_SECRET.startsWith('dev-only') || config.JWT_REFRESH_SECRET.startsWith('dev-only')) {
     throw new Error('Set JWT_SECRET and JWT_REFRESH_SECRET in production');
   }
-  // A hosted demo (seed data, mock WhatsApp) may turn the simulator on; real WhatsApp never can.
-  if (config.ENABLE_DEV_ROUTES && config.WHATSAPP_MODE !== 'mock') {
-    throw new Error('ENABLE_DEV_ROUTES only works with WHATSAPP_MODE=mock');
-  }
-  if (config.DEMO_MODE && config.WHATSAPP_MODE !== 'mock') {
-    throw new Error('DEMO_MODE only works with WHATSAPP_MODE=mock');
-  }
-  if (config.ENABLE_DEV_ROUTES) {
-    console.warn('ENABLE_DEV_ROUTES is on: the parent simulator is public. Use this only with demo data, never a real school.');
+  if (!config.MONGODB_URI && !config.EMBEDDED_DB) {
+    throw new Error('Set MONGODB_URI (or EMBEDDED_DB=true to try SchoolBridge without a database)');
   }
 }
 
-export const devRoutesEnabled = config.WHATSAPP_MODE === 'mock' && (config.DEMO_MODE || config.ENABLE_DEV_ROUTES || config.NODE_ENV !== 'production');
+export const mongoUri = config.MONGODB_URI || 'mongodb://127.0.0.1:27017/schoolbridge';
+
+/** No database connected on a host that allows the built-in one. Everything is lost on restart. */
+export const embeddedDb = config.EMBEDDED_DB && !config.MONGODB_URI;
+
+/** Login codes go out on WhatsApp. In test mode they are only shown on screen, which is fine locally but not on a live server. */
+export const otpAvailable = config.WHATSAPP_MODE === 'cloud' || config.NODE_ENV !== 'production';
+
+/** The WhatsApp preview (staff only, behind login) exists while WhatsApp is in test mode. */
+export const devRoutesEnabled = config.WHATSAPP_MODE === 'mock';
 
 export const allowedRecipients = config.WHATSAPP_ALLOWED_RECIPIENTS.split(',')
   .map((s) => s.trim())

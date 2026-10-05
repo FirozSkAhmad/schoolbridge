@@ -3,7 +3,7 @@ import { gradeFor, sectionLabel } from '@schoolbridge/shared';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { pick, readTable, styleHeader } from '../lib/sheets.js';
 import { Exam, Guardian, Mark, MarksUpload, School, Section, Student, audit, type ExamDoc } from '../models/index.js';
-import { rolesForSection, type AuthContext } from '../middleware/auth.js';
+import { canAccessSection, canIn, type AuthContext } from '../middleware/auth.js';
 import { enqueue } from './queue.js';
 import { queueMessage } from './messaging.js';
 import { template } from './whatsapp/templates.js';
@@ -13,14 +13,9 @@ type Subject = { code?: string | null; name?: string | null; maxMarks?: number |
 const subjectHeader = (s: Subject) => `${s.name} (${s.maxMarks})`;
 const norm = (s: string) => s.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, '').replace(/[^a-z0-9]/g, '');
 
-export function canUploadMarks(a: AuthContext, sectionId: string) {
-  const r = rolesForSection(a, sectionId);
-  return r.has('admin') || r.has('class_teacher');
-}
-export function canVerifyMarks(a: AuthContext, sectionId: string) {
-  const r = rolesForSection(a, sectionId);
-  return r.has('admin') || r.has('floor_incharge');
-}
+export const canUploadMarks = (a: AuthContext, sectionId: string) => canIn(a, 'marks.upload', sectionId);
+export const canVerifyMarks = (a: AuthContext, sectionId: string) => canIn(a, 'marks.verify', sectionId);
+export const canPublishMarks = (a: AuthContext, sectionId: string) => canIn(a, 'marks.publish', sectionId);
 
 async function loadExamSection(a: AuthContext, examId: string, sectionId: string) {
   const [exam, section] = await Promise.all([
@@ -36,7 +31,7 @@ async function loadExamSection(a: AuthContext, examId: string, sectionId: string
 
 /** Pre-filled template: one row per student, one column per subject, plus a hidden sheet of IDs. */
 export async function marksTemplate(a: AuthContext, examId: string, sectionId: string) {
-  if (!canUploadMarks(a, sectionId)) throw forbidden('Only the class teacher or an admin can upload marks for this section');
+  if (!canUploadMarks(a, sectionId)) throw forbidden('Only the class teacher or the principal can upload marks for this class');
   const { exam, section } = await loadExamSection(a, examId, sectionId);
   const students = await Student.find({ schoolId: a.school._id, sectionId, active: true }).sort({ rollNo: 1 }).lean();
   const wb = new ExcelJS.Workbook();
@@ -84,7 +79,7 @@ function computeTotals(exam: ExamDoc, scores: { subjectCode: string; marks: numb
 
 /** Parse + validate an uploaded marks sheet and save it as a draft upload. */
 export async function uploadMarks(a: AuthContext, examId: string, sectionId: string, buf: Buffer, fileName: string) {
-  if (!canUploadMarks(a, sectionId)) throw forbidden('Only the class teacher or an admin can upload marks for this section');
+  if (!canUploadMarks(a, sectionId)) throw forbidden('Only the class teacher or the principal can upload marks for this class');
   const { exam, section } = await loadExamSection(a, examId, sectionId);
   const table = await readTable(buf, fileName);
   const issues: { row: number; field: string; message: string }[] = [];
@@ -193,7 +188,7 @@ export async function previewFor(upload: InstanceType<typeof MarksUpload>, examI
 async function getUpload(a: AuthContext, id: string) {
   const u = await MarksUpload.findOne({ _id: id, schoolId: a.school._id });
   if (!u) throw notFound('Upload not found');
-  if (!rolesForSection(a, String(u.sectionId)).size) throw forbidden('This section is not assigned to you');
+  if (!canAccessSection(a, String(u.sectionId))) throw forbidden('This class is not assigned to you');
   return u;
 }
 
@@ -210,7 +205,7 @@ export async function submitUpload(a: AuthContext, id: string) {
 
 export async function verifyUpload(a: AuthContext, id: string) {
   const u = await getUpload(a, id);
-  if (!canVerifyMarks(a, String(u.sectionId))) throw forbidden('Only an admin or the floor in-charge can verify marks');
+  if (!canVerifyMarks(a, String(u.sectionId))) throw forbidden('Your role cannot verify marks for this class');
   if (u.status !== 'submitted') throw badRequest('Only submitted uploads can be verified');
   u.status = 'verified';
   u.verifiedBy = a.user._id;
@@ -222,7 +217,7 @@ export async function verifyUpload(a: AuthContext, id: string) {
 
 export async function rejectUpload(a: AuthContext, id: string, comment: string) {
   const u = await getUpload(a, id);
-  if (!canVerifyMarks(a, String(u.sectionId))) throw forbidden('Only an admin or the floor in-charge can reject marks');
+  if (!canVerifyMarks(a, String(u.sectionId)) && !canPublishMarks(a, String(u.sectionId))) throw forbidden('Your role cannot send marks back for this class');
   if (!['submitted', 'verified'].includes(u.status)) throw badRequest(`Cannot reject an upload that is ${u.status}`);
   u.status = 'rejected';
   u.comment = comment;
@@ -233,7 +228,7 @@ export async function rejectUpload(a: AuthContext, id: string, comment: string) 
 
 export async function publishUpload(a: AuthContext, id: string) {
   const u = await getUpload(a, id);
-  if (!canVerifyMarks(a, String(u.sectionId))) throw forbidden('Only an admin or the floor in-charge can publish marks');
+  if (!canPublishMarks(a, String(u.sectionId))) throw forbidden('Your role cannot publish results for this class');
   if (!['submitted', 'verified'].includes(u.status)) throw badRequest(`Cannot publish an upload that is ${u.status}`);
   const exam = await Exam.findById(u.examId);
   if (!exam) throw notFound('Exam not found');
@@ -265,7 +260,7 @@ export async function publishUpload(a: AuthContext, id: string) {
 
 export async function unpublishUpload(a: AuthContext, id: string, comment?: string) {
   const u = await getUpload(a, id);
-  if (!canVerifyMarks(a, String(u.sectionId))) throw forbidden();
+  if (!canPublishMarks(a, String(u.sectionId))) throw forbidden('Your role cannot unpublish results for this class');
   if (u.status !== 'published') throw badRequest('This upload is not published');
   await Mark.updateMany({ schoolId: a.school._id, uploadId: u._id }, { published: false });
   u.status = 'verified';

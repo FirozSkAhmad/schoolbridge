@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ErrorBox, fmtTime } from '../components/ui';
+import { api } from '../lib/api';
+import { ErrorBox, PageHeader, fmtTime } from '../components/ui';
 
 /**
- * Test-mode WhatsApp: pretend to be a parent and chat with the bot.
+ * WhatsApp preview (test mode): see what parents of your classes would get, and chat with the bot as one.
  * Uses /api/v1/dev/* which only exists when WHATSAPP_MODE=mock, so nothing reaches a real phone.
  */
 
@@ -21,13 +21,9 @@ interface Bubble {
   filename?: string;
 }
 
-const DEV = (import.meta.env.VITE_API_URL ?? '') + '/api/v1/dev';
-
-async function dev(path: string, init?: RequestInit) {
-  const res = await fetch(`${DEV}${path.startsWith('/jobs') ? '' : '/whatsapp'}${path}`, { headers: { 'Content-Type': 'application/json' }, ...init });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error ?? 'Request failed');
-  return data;
+function dev(path: string, body?: unknown) {
+  const url = `/dev${path.startsWith('/jobs') ? '' : '/whatsapp'}${path}`;
+  return body === undefined ? api.get(url) : api.post(url, body);
 }
 
 const QUICK_REPLY_LABELS: Record<string, string> = { TALK: 'Talk to school' };
@@ -88,9 +84,9 @@ export function SimulatorPage() {
     setErr(null);
     setInfo(null);
     try {
-      const { promoted } = await dev('/jobs/run-alerts-now', { method: 'POST' });
+      const { promoted } = await dev('/jobs/run-alerts-now', {});
       if (!promoted) {
-        setInfo('No alerts are waiting. Mark a student absent in the staff app first.');
+        setInfo('No alerts are waiting. Mark a student absent first.');
         return;
       }
       setInfo(`Sending ${promoted} alert${promoted === 1 ? '' : 's'}…`);
@@ -112,7 +108,7 @@ export function SimulatorPage() {
     setBusy(true);
     setChat((c) => [...c, { id: `p${Date.now()}`, from: 'parent', at: new Date().toISOString(), text: msg.replyTitle ?? msg.text ?? '' }]);
     try {
-      const r = await dev('/inbound', { method: 'POST', body: JSON.stringify({ phone, ...msg }) });
+      const r = await dev('/inbound', { phone, ...msg });
       setChat((c) => [...c, ...r.replies.map((e: any) => ({ ...e, from: 'school', text: e.preview }))]);
     } catch (e) {
       setErr((e as Error).message);
@@ -125,15 +121,7 @@ export function SimulatorPage() {
 
   return (
     <div className="mx-auto max-w-md">
-      <div className="mb-3 flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">Parent WhatsApp simulator</h1>
-          <p className="text-xs text-slate-500">Test mode. Nothing is sent to real phones.</p>
-        </div>
-        <Link to="/" className="text-sm text-brand-600">
-          Staff app
-        </Link>
-      </div>
+      <PageHeader title="WhatsApp preview" subtitle="What parents of your classes would see. Test mode: nothing is sent to real phones." />
       <ErrorBox error={err} />
       <div className="mb-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
         <p className="text-slate-600">Absence alerts wait out the grace window before they go. To see one now:</p>
@@ -162,7 +150,11 @@ export function SimulatorPage() {
           </div>
         </div>
         <div className="h-[28rem] space-y-2 overflow-y-auto bg-[#efe7dd] p-3">
-          {chat.length === 0 && <div className="mt-20 text-center text-xs text-slate-500">Say “Hi” to start. Absence alerts sent to this parent will also show here.</div>}
+          {chat.length === 0 && (
+            <div className="mt-20 text-center text-xs text-slate-500">
+              {parents.length ? 'Say “Hi” to start. Absence alerts sent to this parent will also show here.' : 'Add students and parents first, then chat as one of them here.'}
+            </div>
+          )}
           {chat.map((b) => (
             <div key={b.id} className={`flex ${b.from === 'parent' ? 'justify-end' : 'justify-start'}`}>
               <div className={`max-w-[85%] rounded-lg px-3 py-2 text-sm shadow-sm ${b.from === 'parent' ? 'bg-[#dcf8c6]' : 'bg-white'}`}>

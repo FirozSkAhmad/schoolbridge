@@ -2,13 +2,14 @@ import { Router } from 'express';
 import { randomInt } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { normalizePhone } from '@schoolbridge/shared';
-import { config } from '../config.js';
+import { compareSections, normalizePhone } from '@schoolbridge/shared';
+import { config, otpAvailable } from '../config.js';
 import { HttpError, badRequest } from '../lib/errors.js';
 import { redis } from '../lib/redis.js';
-import { School, Section, User } from '../models/index.js';
+import { Floor, School, Section, User } from '../models/index.js';
 import { authenticate, ctx, signTokens, verifyRefresh } from '../middleware/auth.js';
 import { sendNow } from '../services/messaging.js';
+import { createSchool } from '../services/school.js';
 import { template } from '../services/whatsapp/templates.js';
 
 export const authRouter = Router();
@@ -37,7 +38,27 @@ async function limit(key: string, max: number, windowSec: number) {
   if (n > max) throw new HttpError(429, 'Too many attempts. Please wait a few minutes and try again.');
 }
 
+/** A principal registers their school and becomes its first user. */
+const RegisterBody = z.object({
+  schoolName: z.string().trim().min(3, 'Enter the school name'),
+  city: z.string().trim().max(120).optional(),
+  principalName: z.string().trim().min(2, 'Enter your name'),
+  phone: z.string(),
+  password: z.string().min(8, 'Use at least 8 characters for the password'),
+});
+
+authRouter.post('/register', async (req, res) => {
+  if (!config.ALLOW_SCHOOL_SIGNUP) throw new HttpError(403, 'New schools are added by the SchoolBridge team. Please contact us.');
+  const body = RegisterBody.parse(req.body);
+  const phone = normalizePhone(body.phone);
+  if (!phone) throw badRequest('Enter a valid 10-digit mobile number');
+  await limit(`register:${req.ip}`, 5, 60 * 60);
+  const { principal } = await createSchool({ name: body.schoolName, address: body.city, principalName: body.principalName, phone, password: body.password });
+  res.status(201).json({ ...signTokens(principal), user: publicUser(principal) });
+});
+
 authRouter.post('/otp/request', async (req, res) => {
+  if (!otpAvailable) throw badRequest('Login codes are sent on WhatsApp, which is not connected yet. Log in with your password.');
   const body = PhoneBody.parse(req.body);
   const { phone, user } = await findStaff(body.phone, body.schoolCode);
   await limit(`otp:${phone}`, 5, 15 * 60);
@@ -103,11 +124,10 @@ export function publicUser(u: any) {
     name: u.name,
     phone: u.phone,
     email: u.email,
-    roles: u.roles,
-    floorIds: (u.floorIds ?? []).map(String),
-    sectionIds: (u.sectionIds ?? []).map(String),
+    roleId: u.roleId ? String(u.roleId) : null,
     active: u.active,
     hasPassword: Boolean(u.passwordHash),
+    mustChangePassword: Boolean(u.mustChangePassword),
   };
 }
 
@@ -115,11 +135,15 @@ export const meRouter = Router();
 
 meRouter.get('/', authenticate, async (req, res) => {
   const a = ctx(req);
-  const sections = await Section.find(a.scope.all ? { schoolId: a.school._id } : { _id: { $in: a.scope.sectionIds } })
-    .sort({ grade: 1, name: 1 })
-    .lean();
+  const [sections, floors] = await Promise.all([
+    Section.find(a.scope.all ? { schoolId: a.school._id } : { _id: { $in: a.scope.sectionIds } }).lean(),
+    Floor.find({ schoolId: a.school._id }, 'name').sort({ createdAt: 1 }).lean(),
+  ]);
+  sections.sort(compareSections);
   res.json({
     user: publicUser(a.user),
+    role: a.role,
+    access: a.access,
     school: {
       id: String(a.school._id),
       name: a.school.name,
@@ -128,14 +152,24 @@ meRouter.get('/', authenticate, async (req, res) => {
       settings: a.school.settings,
     },
     scope: a.scope,
+    floors: floors.map((f) => ({ id: String(f._id), name: f.name })),
     sections: sections.map((s) => ({ id: String(s._id), grade: s.grade, name: s.name, floorId: s.floorId ? String(s.floorId) : null })),
   });
 });
 
 meRouter.put('/password', authenticate, async (req, res) => {
-  const { password } = z.object({ password: z.string().min(8, 'Use at least 8 characters') }).parse(req.body);
+  const body = z
+    .object({ password: z.string().min(8, 'Use at least 8 characters'), currentPassword: z.string().optional() })
+    .parse(req.body);
   const a = ctx(req);
-  a.user.passwordHash = await bcrypt.hash(password, 10);
+  // Someone who was just given a password by the school can replace it straight away.
+  if (a.user.passwordHash && !a.user.mustChangePassword) {
+    if (!body.currentPassword || !(await bcrypt.compare(body.currentPassword, a.user.passwordHash))) {
+      throw badRequest('Your current password is not right');
+    }
+  }
+  a.user.passwordHash = await bcrypt.hash(body.password, 10);
+  a.user.mustChangePassword = false;
   await a.user.save();
   res.json({ ok: true });
 });

@@ -1,11 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { Role } from '@schoolbridge/shared';
+import type { Permission, Reach } from '@schoolbridge/shared';
 import { api, getTokens, setTokens } from './api';
 
+export interface Grant {
+  reach: Reach;
+  all: boolean;
+  sectionIds: string[];
+  floorIds: string[];
+}
+
 export interface Me {
-  user: { id: string; name: string; phone: string; roles: Role[]; hasPassword: boolean };
+  user: { id: string; name: string; phone: string; roleId: string | null; hasPassword: boolean; mustChangePassword: boolean };
+  role: { id: string; name: string; key: string | null };
+  access: Partial<Record<Permission, Grant>>;
   school: { id: string; name: string; code: string; timezone: string; settings: any };
-  scope: { all: boolean; floorIds: string[]; sectionIds: string[]; classSectionIds: string[]; periodSectionIds: string[]; floorSectionIds: string[] };
+  scope: { all: boolean; floorIds: string[]; ownSectionIds: string[]; teachingSectionIds: string[]; sectionIds: string[] };
+  floors: { id: string; name: string }[];
   sections: { id: string; grade: string; name: string; floorId: string | null }[];
 }
 
@@ -15,7 +25,12 @@ interface AuthState {
   login: (tokens: { accessToken: string; refreshToken: string }) => Promise<void>;
   logout: () => void;
   reload: () => Promise<void>;
-  has: (...roles: Role[]) => boolean;
+  /** Holds this power anywhere. */
+  can: (...permissions: Permission[]) => boolean;
+  /** The power reaches this class. */
+  canIn: (permission: Permission, sectionId: string) => boolean;
+  /** The classes a power reaches. */
+  sectionsFor: (permission: Permission) => Me['sections'];
 }
 
 const Ctx = createContext<AuthState>(null as any);
@@ -49,6 +64,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('sb:logout', onLogout);
   }, [reload]);
 
+  const canIn = (permission: Permission, sectionId: string) => {
+    const g = me?.access[permission];
+    return Boolean(g && (g.all || g.sectionIds.includes(sectionId)));
+  };
+
   const value: AuthState = {
     me,
     loading,
@@ -62,7 +82,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTokens(null);
       setMe(null);
     },
-    has: (...roles) => Boolean(me?.user.roles.some((r) => roles.includes(r))),
+    can: (...permissions) => permissions.some((p) => Boolean(me?.access[p])),
+    canIn,
+    sectionsFor: (permission) => (me ? me.sections.filter((s) => canIn(permission, s.id)) : []),
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

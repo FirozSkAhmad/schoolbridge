@@ -1,5 +1,5 @@
 import mongoose, { Schema, Types, type InferSchemaType, type HydratedDocument } from 'mongoose';
-import { ROLES, ATTENDANCE_STATUSES, MARKS_STATUSES, MESSAGE_STATUSES, MESSAGE_TYPES } from '@schoolbridge/shared';
+import { ATTENDANCE_STATUSES, MARKS_STATUSES, MESSAGE_STATUSES, MESSAGE_TYPES, PERMISSION_KEYS, REACHES } from '@schoolbridge/shared';
 
 const opts = { timestamps: true } as const;
 const ref = (name: string) => ({ type: Schema.Types.ObjectId, ref: name });
@@ -30,7 +30,17 @@ const SchoolSchema = new Schema(
 );
 
 // ---------- Floor / Section ----------
-const FloorSchema = new Schema({ schoolId, name: { type: String, required: true } }, opts);
+// Who looks after what lives on the structure: floor in-charges on the floor, the class teacher and
+// subject teachers on the section. A role's powers reach those classes (see middleware/auth.ts).
+const FloorSchema = new Schema(
+  {
+    schoolId,
+    name: { type: String, required: true },
+    inchargeIds: [ref('User')],
+  },
+  opts,
+);
+FloorSchema.index({ schoolId: 1, inchargeIds: 1 });
 
 const SectionSchema = new Schema(
   {
@@ -39,13 +49,28 @@ const SectionSchema = new Schema(
     name: { type: String, required: true },
     floorId: ref('Floor'),
     classTeacherId: ref('User'),
+    teachers: [{ _id: false, userId: { ...ref('User'), required: true }, subject: { type: String, default: '' } }],
     academicYear: String,
   },
   opts,
 );
 SectionSchema.index({ schoolId: 1, grade: 1, name: 1, academicYear: 1 }, { unique: true });
+SectionSchema.index({ schoolId: 1, 'teachers.userId': 1 });
 
-// ---------- Staff ----------
+// ---------- Roles / Staff ----------
+const RoleSchema = new Schema(
+  {
+    schoolId,
+    name: { type: String, required: true },
+    description: { type: String, default: '' },
+    // Set on the roles every school starts with (principal, floor_incharge, teacher).
+    key: String,
+    grants: [{ _id: false, permission: { type: String, enum: PERMISSION_KEYS, required: true }, reach: { type: String, enum: REACHES, required: true } }],
+  },
+  opts,
+);
+RoleSchema.index({ schoolId: 1, key: 1 });
+
 const UserSchema = new Schema(
   {
     schoolId,
@@ -53,10 +78,9 @@ const UserSchema = new Schema(
     phone: { type: String, required: true },
     email: String,
     passwordHash: String,
-    roles: { type: [{ type: String, enum: ROLES }], default: [] },
-    floorIds: [ref('Floor')],
-    // Sections this person takes the first period for. Class-teacher sections come from Section.classTeacherId.
-    sectionIds: [ref('Section')],
+    // Set when someone else chose the password; the app asks them to pick their own.
+    mustChangePassword: { type: Boolean, default: false },
+    roleId: { ...ref('Role'), required: true },
     active: { type: Boolean, default: true },
   },
   opts,
@@ -290,6 +314,7 @@ const AuditLogSchema = new Schema(
 export const School = mongoose.model('School', SchoolSchema);
 export const Floor = mongoose.model('Floor', FloorSchema);
 export const Section = mongoose.model('Section', SectionSchema);
+export const Role = mongoose.model('Role', RoleSchema);
 export const User = mongoose.model('User', UserSchema);
 export const Student = mongoose.model('Student', StudentSchema);
 export const Guardian = mongoose.model('Guardian', GuardianSchema);
@@ -306,6 +331,7 @@ export const AuditLog = mongoose.model('AuditLog', AuditLogSchema);
 
 export type SchoolDoc = HydratedDocument<InferSchemaType<typeof SchoolSchema>>;
 export type UserDoc = HydratedDocument<InferSchemaType<typeof UserSchema>>;
+export type RoleDoc = HydratedDocument<InferSchemaType<typeof RoleSchema>>;
 export type SectionDoc = HydratedDocument<InferSchemaType<typeof SectionSchema>>;
 export type StudentDoc = HydratedDocument<InferSchemaType<typeof StudentSchema>>;
 export type GuardianDoc = HydratedDocument<InferSchemaType<typeof GuardianSchema>>;

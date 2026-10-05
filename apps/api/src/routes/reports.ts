@@ -17,7 +17,7 @@ reportsRouter.get('/:name', async (req, res) => {
   const fn = REPORTS[name];
   if (!fn) throw notFound('Unknown report');
   const { format = 'json', ...query } = req.query as Record<string, string>;
-  assertReportAllowed(a, name, query);
+  assertReportAllowed(a);
   const report = await fn(a, query);
   const base = `${name}_${new Date().toISOString().slice(0, 10)}`;
 

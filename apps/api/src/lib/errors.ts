@@ -18,7 +18,10 @@ export const notFound = (what = 'Not found') => new HttpError(404, what);
 
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
   if (err instanceof ZodError) {
-    res.status(400).json({ error: 'Invalid request', details: err.flatten() });
+    // Schemas carry plain-language messages for the fields people type into; show the first one.
+    const issue = err.issues[0];
+    const friendly = issue && issue.code !== 'invalid_type' && !/^(String|Number|Array|Expected|Invalid)\b/.test(issue.message);
+    res.status(400).json({ error: friendly ? issue.message : 'Please check the form and try again', details: err.flatten() });
     return;
   }
   if (err instanceof HttpError) {
@@ -26,7 +29,9 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
   if (err?.code === 11000) {
-    res.status(409).json({ error: 'Already exists', details: err.keyValue });
+    const field = Object.keys(err.keyValue ?? {}).join(', ');
+    const error = field.includes('phone') ? 'Someone with this mobile number is already added' : field.includes('grade') ? 'This class already exists' : 'This already exists';
+    res.status(409).json({ error, details: err.keyValue });
     return;
   }
   if (err?.name === 'CastError') {

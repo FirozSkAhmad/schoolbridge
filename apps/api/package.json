@@ -17,8 +17,9 @@
     "bootstrap:prod": "node dist/bootstrap.js",
     "whatsapp": "tsx src/scripts/whatsapp.ts",
     "whatsapp:prod": "node dist/whatsapp.js",
-    "demo": "DEMO_MODE=true tsx src/server.ts",
-    "demo:prepare": "node dist/demoPrepare.js"
+    "start:embedded": "EMBEDDED_DB=true MONGODB_URI= tsx src/server.ts",
+    "db:prepare": "node dist/dbPrepare.js",
+    "demo:prepare": "node dist/dbPrepare.js"
   },
   "dependencies": {
     "@schoolbridge/shared": "*",

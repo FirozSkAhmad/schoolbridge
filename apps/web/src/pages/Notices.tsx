@@ -85,9 +85,11 @@ export function NoticesPage() {
 }
 
 function Compose({ me, floors, onClose, onDone }: { me: any; floors: any[]; onClose: () => void; onDone: () => void }) {
-  const isAdmin = me.scope.all;
-  const myFloors = isAdmin ? floors : floors.filter((f) => me.scope.floorIds.includes(f._id));
-  const mySections = me.sections.filter((s: any) => isAdmin || me.scope.floorSectionIds.includes(s.id) || me.scope.classSectionIds.includes(s.id));
+  // The notices power decides the audience: whole school, the floors it covers, or the classes it reaches.
+  const reach = me.access['notices.send'] ?? { all: false, floorIds: [], sectionIds: [] };
+  const isAdmin = reach.all;
+  const myFloors = isAdmin ? floors : floors.filter((f) => reach.floorIds.includes(f._id));
+  const mySections = me.sections.filter((s: any) => isAdmin || reach.sectionIds.includes(s.id));
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [attachmentUrl, setAttachmentUrl] = useState('');

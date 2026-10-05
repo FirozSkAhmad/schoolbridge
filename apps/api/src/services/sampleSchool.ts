@@ -1,7 +1,7 @@
 /**
- * Demo data: one school, 2 floors, 6 sections, ~200 students with parents, staff for every role,
- * three weeks of attendance history, an exam with published Unit Test results, and two notices.
- * Used by `npm run seed`, the tests and DEMO_MODE.
+ * Sample school for local development and the tests: 2 floors, 6 classes, ~200 students with
+ * parents, staff for every built-in role, three weeks of attendance history, an exam with published
+ * Unit Test results, and two notices. Used by `npm run seed` and the tests, never on a live server.
  *
  * All phone numbers are fake (+91 90000 xxxxx). With WHATSAPP_MODE=mock nothing is sent anywhere.
  */
@@ -22,6 +22,7 @@ import {
   Student,
   User,
 } from '../models/index.js';
+import { ensureSystemRoles } from './school.js';
 
 const FIRST = ['Aarav', 'Vivaan', 'Aditya', 'Vihaan', 'Arjun', 'Sai', 'Reyansh', 'Ayaan', 'Krishna', 'Ishaan', 'Ananya', 'Diya', 'Saanvi', 'Aadhya', 'Pari', 'Anika', 'Navya', 'Myra', 'Sara', 'Riya', 'Kavya', 'Meera', 'Rohan', 'Kabir', 'Farhan', 'Zoya', 'Imran', 'Sana', 'Lakshmi', 'Ravi'];
 const LAST = ['Sharma', 'Reddy', 'Khan', 'Patel', 'Kumar', 'Rao', 'Naidu', 'Iyer', 'Singh', 'Ahmed', 'Gupta', 'Verma', 'Shaik', 'Das', 'Joshi'];
@@ -32,7 +33,7 @@ let seed = 42;
 const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 const pickOne = <T>(arr: T[]) => arr[Math.floor(rand() * arr.length)];
 
-export async function seedDemo() {
+export async function seedSampleSchool() {
   await mongoose.connection.db!.dropDatabase();
   await Promise.all(mongoose.modelNames().map((n) => mongoose.model(n).syncIndexes()));
 
@@ -46,16 +47,16 @@ export async function seedDemo() {
     settings: { alertDelayMinutes: 10, attendanceCutoff: '10:00', lowAttendanceThreshold: 75, alertBothGuardians: false, requireOptIn: true },
   });
   const sid = school._id;
-  const ground = await Floor.create({ schoolId: sid, name: 'Ground floor (Classes 1–3)' });
-  const first = await Floor.create({ schoolId: sid, name: 'First floor (Classes 4–5)' });
-
+  const roles = await ensureSystemRoles(sid);
   const pwd = await bcrypt.hash('demo1234', 10);
-  const staff = async (name: string, n: number, roles: string[], extra: Record<string, unknown> = {}) =>
-    User.create({ schoolId: sid, name, phone: `+9190000000${String(n).padStart(2, '0')}`, roles, passwordHash: pwd, ...extra });
+  const staff = async (name: string, n: number, role: keyof typeof roles) =>
+    User.create({ schoolId: sid, name, phone: `+9190000000${String(n).padStart(2, '0')}`, roleId: roles[role]._id, passwordHash: pwd });
 
-  const admin = await staff('Mrs. Radha Krishnan (Principal)', 1, ['admin']);
-  const floorGround = await staff('Mr. Joseph Thomas', 2, ['floor_incharge'], { floorIds: [ground._id] });
-  const floorFirst = await staff('Ms. Nasreen Begum', 3, ['floor_incharge'], { floorIds: [first._id] });
+  const admin = await staff('Mrs. Radha Krishnan', 1, 'principal');
+  const floorGround = await staff('Mr. Joseph Thomas', 2, 'floor_incharge');
+  const floorFirst = await staff('Ms. Nasreen Begum', 3, 'floor_incharge');
+  const ground = await Floor.create({ schoolId: sid, name: 'Ground floor (Classes 1–3)', inchargeIds: [floorGround._id] });
+  const first = await Floor.create({ schoolId: sid, name: 'First floor (Classes 4–5)', inchargeIds: [floorFirst._id] });
 
   const sectionDefs = [
     { grade: '1', name: 'A', floor: ground },
@@ -66,16 +67,22 @@ export async function seedDemo() {
     { grade: '5', name: 'B', floor: first },
   ];
   const teacherNames = ['Ms. Anitha Rao', 'Mr. Srinivas Kumar', 'Ms. Deepa Nair', 'Mr. Faisal Ali', 'Ms. Kavya Reddy', 'Mr. Harish Gupta'];
+  // A subject teacher who takes the first period in 5-B on days the class teacher can't.
+  const periodOnly = await staff('Mr. Vikram Joshi', 20, 'teacher');
   const sections = [];
   for (const [i, d] of sectionDefs.entries()) {
-    const teacher = await staff(teacherNames[i], 10 + i, ['class_teacher', 'period_teacher']);
-    const section = await Section.create({ schoolId: sid, grade: d.grade, name: d.name, floorId: d.floor._id, classTeacherId: teacher._id, academicYear: '2026-27' });
-    teacher.sectionIds = [section._id];
-    await teacher.save();
+    const teacher = await staff(teacherNames[i], 10 + i, 'teacher');
+    const section = await Section.create({
+      schoolId: sid,
+      grade: d.grade,
+      name: d.name,
+      floorId: d.floor._id,
+      classTeacherId: teacher._id,
+      teachers: d.grade === '5' && d.name === 'B' ? [{ userId: periodOnly._id, subject: 'Maths' }] : [],
+      academicYear: '2026-27',
+    });
     sections.push({ section, teacher });
   }
-  // A subject teacher who takes the first period in 5-B on days the class teacher can't.
-  const periodOnly = await staff('Mr. Vikram Joshi', 20, ['period_teacher'], { sectionIds: [sections[5].section._id] });
 
   // Students + parents
   let adm = 1001;

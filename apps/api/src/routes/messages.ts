@@ -1,16 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { todayIn } from '@schoolbridge/shared';
-import { forbidden } from '../lib/errors.js';
 import { MessageLog } from '../models/index.js';
-import { ctx } from '../middleware/auth.js';
+import { ctx, grantFilter } from '../middleware/auth.js';
 
 export const messagesRouter = Router();
 
-/** WhatsApp message log (admin, floor in-charge, class teacher; blueprint §4). */
+/** WhatsApp message log, limited to the classes the viewer's messages power reaches. */
 messagesRouter.get('/', async (req, res) => {
   const a = ctx(req);
-  if (!a.roles.some((r) => r !== 'period_teacher')) throw forbidden();
+  const reach = grantFilter(a, 'messages.view');
   const q = z
     .object({
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -23,8 +22,8 @@ messagesRouter.get('/', async (req, res) => {
   const filter: Record<string, unknown> = {
     schoolId: a.school._id,
     'timestamps.queued': { $gte: new Date(`${d}T00:00:00+05:30`), $lte: new Date(`${d}T23:59:59.999+05:30`) },
+    ...reach,
   };
-  if (!a.scope.all) filter.sectionId = { $in: a.scope.sectionIds };
   if (q.status) filter.status = q.status;
   filter.type = q.type ?? { $nin: ['otp'] };
   const logs = await MessageLog.find(filter)

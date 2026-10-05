@@ -7,7 +7,7 @@ export default defineConfig({
     seed: 'src/scripts/seed.ts',
     bootstrap: 'src/scripts/bootstrap.ts',
     whatsapp: 'src/scripts/whatsapp.ts',
-    demoPrepare: 'src/scripts/demoPrepare.ts',
+    dbPrepare: 'src/scripts/dbPrepare.ts',
   },
   format: 'esm',
   target: 'node20',

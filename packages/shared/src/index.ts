@@ -1,14 +1,107 @@
 // Types and helpers shared by the API, worker and web app.
 
-export const ROLES = ['admin', 'floor_incharge', 'class_teacher', 'period_teacher'] as const;
-export type Role = (typeof ROLES)[number];
+// ---------- Roles and permissions ----------
+// A school defines its own roles. Each role switches powers on, and says how far each one reaches:
+// the class someone is class teacher of, the classes they teach, the floors they are in charge of,
+// or the whole school. Class teacher, subject teacher and floor in-charge are set on the school
+// structure (classes and floors), not on the role.
 
-export const ROLE_LABELS: Record<Role, string> = {
-  admin: 'Admin',
-  floor_incharge: 'Floor in-charge',
-  class_teacher: 'Class teacher',
-  period_teacher: 'First-period teacher',
+export const REACHES = ['own', 'teaching', 'floor', 'school'] as const;
+export type Reach = (typeof REACHES)[number];
+
+export const REACH_LABELS: Record<Reach, string> = {
+  own: 'Their own class',
+  teaching: 'Classes they teach',
+  floor: 'Their floor',
+  school: 'Whole school',
 };
+
+/** A wider reach covers every narrower one: own ⊂ teaching ⊂ floor ⊂ school. */
+export const REACH_RANK: Record<Reach, number> = { own: 1, teaching: 2, floor: 3, school: 4 };
+
+export interface PermissionDef {
+  label: string;
+  hint?: string;
+  group: string;
+  /** false = the power is whole-school or nothing. */
+  scoped: boolean;
+}
+
+const PERMISSION_DEFS = {
+  'attendance.take': { group: 'Attendance', scoped: true, label: 'Take attendance', hint: 'They can change it until the absence alerts go out.' },
+  'attendance.correct': { group: 'Attendance', scoped: true, label: 'Correct attendance after alerts go out', hint: 'With whole school, also past days.' },
+  'dashboard.view': { group: 'Attendance', scoped: true, label: 'See the attendance dashboard' },
+  'students.manage': { group: 'Students', scoped: false, label: 'Add, edit and import students' },
+  'exams.manage': { group: 'Marks', scoped: false, label: 'Create exams and subjects' },
+  'marks.upload': { group: 'Marks', scoped: true, label: 'Upload marks' },
+  'marks.verify': { group: 'Marks', scoped: true, label: 'Check and verify marks' },
+  'marks.publish': { group: 'Marks', scoped: true, label: 'Publish results to parents' },
+  'notices.send': { group: 'Parents', scoped: true, label: 'Send notices to parents' },
+  'messages.view': { group: 'Parents', scoped: true, label: 'See WhatsApp messages to parents' },
+  'reports.view': { group: 'Reports', scoped: true, label: 'See and download reports' },
+  'teachers.assign': { group: 'School', scoped: true, label: 'Pick class teachers and subject teachers' },
+  'staff.manage': { group: 'School', scoped: false, label: 'Add staff and give them roles' },
+  'roles.manage': { group: 'School', scoped: false, label: 'Create roles and change their powers' },
+  'school.manage': { group: 'School', scoped: false, label: 'Change school details, floors and classes' },
+} satisfies Record<string, PermissionDef>;
+
+export type Permission = keyof typeof PERMISSION_DEFS;
+export const PERMISSIONS: Record<Permission, PermissionDef> = PERMISSION_DEFS;
+export const PERMISSION_KEYS = Object.keys(PERMISSIONS) as Permission[];
+
+export interface RoleGrant {
+  permission: Permission;
+  reach: Reach;
+}
+
+export type SystemRoleKey = 'principal' | 'floor_incharge' | 'teacher';
+
+/** Roles every new school starts with. The principal role always has every power. */
+export const SYSTEM_ROLES: Record<SystemRoleKey, { name: string; description: string; grants: RoleGrant[] }> = {
+  principal: {
+    name: 'Principal',
+    description: 'Runs the school and has every power.',
+    grants: PERMISSION_KEYS.map((permission) => ({ permission, reach: 'school' as Reach })),
+  },
+  floor_incharge: {
+    name: 'Floor in-charge',
+    description: 'Looks after the classes and teachers on their floor.',
+    grants: [
+      { permission: 'attendance.take', reach: 'floor' },
+      { permission: 'attendance.correct', reach: 'floor' },
+      { permission: 'dashboard.view', reach: 'floor' },
+      { permission: 'marks.upload', reach: 'own' },
+      { permission: 'marks.verify', reach: 'floor' },
+      { permission: 'marks.publish', reach: 'floor' },
+      { permission: 'notices.send', reach: 'floor' },
+      { permission: 'messages.view', reach: 'floor' },
+      { permission: 'reports.view', reach: 'floor' },
+      { permission: 'teachers.assign', reach: 'floor' },
+    ],
+  },
+  teacher: {
+    name: 'Teacher',
+    description: 'Takes attendance in the classes they teach. As a class teacher, also handles marks and notices for their class.',
+    grants: [
+      { permission: 'attendance.take', reach: 'teaching' },
+      { permission: 'attendance.correct', reach: 'own' },
+      { permission: 'marks.upload', reach: 'own' },
+      { permission: 'notices.send', reach: 'own' },
+      { permission: 'messages.view', reach: 'own' },
+      { permission: 'reports.view', reach: 'teaching' },
+    ],
+  },
+};
+
+/** Unscoped powers always reach the whole school. */
+export function normalizeGrants(grants: RoleGrant[]): RoleGrant[] {
+  const seen = new Map<Permission, Reach>();
+  for (const g of grants) {
+    if (!(g.permission in PERMISSIONS)) continue;
+    seen.set(g.permission, PERMISSIONS[g.permission].scoped ? g.reach : 'school');
+  }
+  return PERMISSION_KEYS.filter((p) => seen.has(p)).map((permission) => ({ permission, reach: seen.get(permission)! }));
+}
 
 export const ATTENDANCE_STATUSES = ['P', 'A', 'L'] as const;
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
@@ -86,6 +179,21 @@ export function dateRange(from: string, to: string): string[] {
     d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
+}
+
+const PRE_PRIMARY = ['PLAYGROUP', 'PRE-KG', 'PREKG', 'NURSERY', 'LKG', 'UKG'];
+
+/** Nursery, LKG and UKG come before class 1; numbered classes in number order; anything else last. */
+export function gradeRank(grade: string): number {
+  const g = grade.trim().toUpperCase();
+  const pre = PRE_PRIMARY.indexOf(g);
+  if (pre >= 0) return pre - PRE_PRIMARY.length;
+  const n = Number(g);
+  return Number.isFinite(n) ? n : 1000;
+}
+
+export function compareSections(x: { grade: string; name: string }, y: { grade: string; name: string }): number {
+  return gradeRank(x.grade) - gradeRank(y.grade) || x.grade.localeCompare(y.grade) || x.name.localeCompare(y.name);
 }
 
 export function sectionLabel(s: { grade: string; name: string }): string {

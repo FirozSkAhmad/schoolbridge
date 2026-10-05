@@ -4,7 +4,7 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { sendPdf } from '../lib/pdf.js';
 import { sendWorkbook } from '../lib/sheets.js';
 import { Exam, MarksUpload, Student } from '../models/index.js';
-import { assertSection, ctx, requireRole, sectionFilter } from '../middleware/auth.js';
+import { assertSection, ctx, requirePermission, sectionFilter } from '../middleware/auth.js';
 import {
   marksTemplate,
   previewFor,
@@ -45,7 +45,7 @@ examsRouter.get('/', async (req, res) => {
   res.json(await Exam.find({ schoolId: a.school._id }).sort({ date: -1, createdAt: -1 }).lean());
 });
 
-examsRouter.post('/', requireRole('admin'), async (req, res) => {
+examsRouter.post('/', requirePermission('exams.manage'), async (req, res) => {
   const a = ctx(req);
   const body = ExamBody.parse(req.body);
   const codes = body.subjects.map((s) => s.code.toUpperCase());
@@ -60,7 +60,7 @@ examsRouter.post('/', requireRole('admin'), async (req, res) => {
   res.status(201).json(exam);
 });
 
-examsRouter.put('/:id', requireRole('admin'), async (req, res) => {
+examsRouter.put('/:id', requirePermission('exams.manage'), async (req, res) => {
   const a = ctx(req);
   const body = ExamBody.partial().parse(req.body);
   if (body.subjects && (await MarksUpload.exists({ examId: req.params.id, status: 'published' }))) {

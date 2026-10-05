@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ATTENDANCE_STATUSES, sectionLabel } from '@schoolbridge/shared';
+import { ATTENDANCE_STATUSES, compareSections, sectionLabel } from '@schoolbridge/shared';
 import { AttendanceSession, Section } from '../models/index.js';
-import { ctx } from '../middleware/auth.js';
+import { ctx, requirePermission } from '../middleware/auth.js';
 import {
   assertCanTake,
   attendanceOverview,
@@ -23,26 +23,29 @@ const Records = z.array(z.object({ studentId: objectId, status: z.enum(ATTENDANC
 attendanceRouter.get('/mine', async (req, res) => {
   const a = ctx(req);
   const { date } = resolveDate(a.school, req.query.date as string | undefined);
-  // Teachers see the sections they take attendance for: their class and first-period sections.
-  // Admins and floor in-charges see everything in scope (they also have the dashboard).
-  const ids = a.scope.all
-    ? undefined
-    : a.scope.classSectionIds.length || a.scope.periodSectionIds.length
-      ? [...new Set([...a.scope.classSectionIds, ...a.scope.periodSectionIds])]
-      : a.scope.sectionIds;
+  // The classes this person can take attendance for. Teachers see the classes they teach first, so a
+  // floor in-charge who also teaches is not buried in their whole floor.
+  const take = a.access['attendance.take'] ?? a.access['attendance.correct'];
+  const ids = !take ? [] : take.all ? undefined : take.sectionIds;
   const sections = await Section.find({ schoolId: a.school._id, ...(ids ? { _id: { $in: ids } } : {}) }).lean();
+  const teaching = new Set(a.scope.teachingSectionIds);
   const sessions = await AttendanceSession.find({ schoolId: a.school._id, sectionId: { $in: sections.map((s) => s._id) }, date }).lean();
   const byId = new Map(sessions.map((s) => [String(s.sectionId), s]));
   const now = new Date();
   res.json({
     date,
     sections: sections
-      .sort((x, y) => Number(x.grade) - Number(y.grade) || x.name.localeCompare(y.name))
+      .sort(
+        (x, y) =>
+          Number(teaching.has(String(y._id))) - Number(teaching.has(String(x._id))) || compareSections(x, y),
+      )
       .map((s) => {
         const sess = byId.get(String(s._id));
         return {
           sectionId: s._id,
           label: sectionLabel(s),
+          teaching: teaching.has(String(s._id)),
+          classTeacher: a.scope.ownSectionIds.includes(String(s._id)),
           status: !sess ? 'not_started' : sess.status === 'draft' ? 'in_progress' : sess.alertsAt && sess.alertsAt <= now ? 'alerts_sent' : 'submitted',
           counts: sess?.counts ?? null,
           alertsAt: sess?.alertsAt ?? null,
@@ -51,7 +54,7 @@ attendanceRouter.get('/mine', async (req, res) => {
   });
 });
 
-attendanceRouter.get('/today', async (req, res) => {
+attendanceRouter.get('/today', requirePermission('dashboard.view'), async (req, res) => {
   res.json(await attendanceOverview(ctx(req), req.query.date as string | undefined));
 });
 

@@ -1,51 +1,61 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { normalizePhone, phoneToWa } from '@schoolbridge/shared';
-import { config } from '../config.js';
-import { badRequest } from '../lib/errors.js';
+import { badRequest, forbidden } from '../lib/errors.js';
 import { redis } from '../lib/redis.js';
-import { Guardian } from '../models/index.js';
+import { Guardian, MessageLog, Student } from '../models/index.js';
+import { assertCan, ctx, grantFilter, type AuthContext } from '../middleware/auth.js';
 import { applyStatus } from '../services/messaging.js';
 import { queue } from '../services/queue.js';
 import { processWebhook } from '../services/webhookProcessor.js';
 import { MOCK_OUTBOX_KEY, type MockOutboxEntry } from '../services/whatsapp/client.js';
 
 /**
- * Development helpers: a WhatsApp simulator that works without Meta credentials.
- * Mounted only outside production, and every route refuses to run unless WHATSAPP_MODE=mock,
- * so nothing here can message a real phone.
+ * WhatsApp preview: while WhatsApp is in test mode, staff see the messages parents would get and can
+ * chat with the bot as a parent. Mounted only when WHATSAPP_MODE=mock, behind login, and limited to
+ * the parents of the classes the viewer's "messages" power reaches. Nothing here reaches a real phone.
  */
 export const devRouter = Router();
 
-devRouter.use((_req, _res, next) => {
-  if (config.WHATSAPP_MODE !== 'mock') throw badRequest('Dev WhatsApp tools only work with WHATSAPP_MODE=mock');
+devRouter.use((req, _res, next) => {
+  assertCan(ctx(req), 'messages.view');
   next();
 });
 
+/** Parents of the students this person may see messages for. */
+async function parentsInReach(a: AuthContext) {
+  const students = await Student.find({ schoolId: a.school._id, active: true, ...grantFilter(a, 'messages.view') }, '_id').lean();
+  return Guardian.find({ schoolId: a.school._id, studentIds: { $in: students.map((s) => s._id) } })
+    .sort({ name: 1 })
+    .limit(1000)
+    .populate('studentIds', 'name')
+    .lean();
+}
+
 devRouter.get('/whatsapp/outbox', async (req, res) => {
+  const a = ctx(req);
   const phone = req.query.phone ? normalizePhone(String(req.query.phone)) : null;
-  const raw = await redis().lrange(MOCK_OUTBOX_KEY, 0, 499);
-  let entries = raw.map((r) => JSON.parse(r) as MockOutboxEntry);
+  const allowed = new Set((await parentsInReach(a)).map((g) => g.phone));
+  const raw = await redis().lrange(MOCK_OUTBOX_KEY, 0, 999);
+  let entries = raw.map((r) => JSON.parse(r) as MockOutboxEntry).filter((e) => allowed.has(e.to));
   if (phone) entries = entries.filter((e) => e.to === phone);
-  res.json(entries);
+  res.json(entries.slice(0, 500));
 });
 
-devRouter.delete('/whatsapp/outbox', async (_req, res) => {
-  await redis().del(MOCK_OUTBOX_KEY);
-  res.status(204).end();
-});
-
-/** Parents in the database, so the simulator can pick one. */
-devRouter.get('/whatsapp/parents', async (_req, res) => {
-  const guardians = await Guardian.find({}).sort({ name: 1 }).limit(500).populate('studentIds', 'name').lean();
+devRouter.get('/whatsapp/parents', async (req, res) => {
+  const guardians = await parentsInReach(ctx(req));
   res.json(guardians.map((g) => ({ phone: g.phone, name: g.name, children: (g.studentIds as any[]).map((s) => s.name) })));
 });
 
 /** Pretend a parent sent a message; runs the real webhook processor and returns what the bot replied. */
 devRouter.post('/whatsapp/inbound', async (req, res) => {
+  const a = ctx(req);
   const body = z.object({ phone: z.string(), text: z.string().optional(), replyId: z.string().optional(), replyTitle: z.string().optional() }).parse(req.body);
   const phone = normalizePhone(body.phone);
   if (!phone) throw badRequest('Invalid phone');
+  // Only parents in reach, or a number no school knows (to see what strangers get).
+  const inReach = (await parentsInReach(a)).some((g) => g.phone === phone);
+  if (!inReach && (await Guardian.exists({ phone }))) throw forbidden('You can only preview chats with parents of your classes');
   const before = await redis().llen(MOCK_OUTBOX_KEY);
   const id = `wamid.sim.${Date.now()}.${Math.random().toString(36).slice(2)}`;
   const message: Record<string, unknown> = { from: phoneToWa(phone), id, timestamp: String(Math.floor(Date.now() / 1000)) };
@@ -61,13 +71,18 @@ devRouter.post('/whatsapp/inbound', async (req, res) => {
     entry: [{ id: 'sim', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: 'sim' }, messages: [message] } }] }],
   });
   const after = await redis().llen(MOCK_OUTBOX_KEY);
-  const replies = (await redis().lrange(MOCK_OUTBOX_KEY, 0, Math.max(0, after - before - 1))).map((r) => JSON.parse(r)).reverse();
+  const replies = (await redis().lrange(MOCK_OUTBOX_KEY, 0, Math.max(0, after - before - 1)))
+    .map((r) => JSON.parse(r) as MockOutboxEntry)
+    .filter((e) => e.to === phone)
+    .reverse();
   res.json({ replies: after > before ? replies : [] });
 });
 
-/** Pretend Meta reported a delivery status. */
+/** Pretend Meta reported a delivery status for one of this school's messages. */
 devRouter.post('/whatsapp/status', async (req, res) => {
+  const a = ctx(req);
   const body = z.object({ waMessageId: z.string(), status: z.enum(['sent', 'delivered', 'read', 'failed']), error: z.string().optional() }).parse(req.body);
+  if (!(await MessageLog.exists({ schoolId: a.school._id, waMessageId: body.waMessageId }))) throw badRequest('No such message at this school');
   await applyStatus({
     id: body.waMessageId,
     status: body.status,
@@ -76,9 +91,11 @@ devRouter.post('/whatsapp/status', async (req, res) => {
   res.json({ ok: true });
 });
 
-/** Skip the grace window: run every waiting absence alert now. */
-devRouter.post('/jobs/run-alerts-now', async (_req, res) => {
-  const jobs = await queue('alerts').getDelayed();
+/** Skip the grace window: send this school's waiting absence alerts now. */
+devRouter.post('/jobs/run-alerts-now', async (req, res) => {
+  const a = ctx(req);
+  const mine = `${a.school._id}|`;
+  const jobs = (await queue('alerts').getDelayed()).filter((j) => j.id?.startsWith(mine));
   await Promise.all(jobs.map((j) => j.promote()));
   res.json({ promoted: jobs.length });
 });
