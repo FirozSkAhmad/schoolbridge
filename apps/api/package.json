@@ -9,9 +9,10 @@
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
     "seed": "tsx src/scripts/seed.ts",
-    "build": "tsup src/server.ts src/worker.ts src/scripts/seed.ts --format esm --target node20 --out-dir dist --clean --noExternal @schoolbridge/shared",
+    "build": "tsup",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed:prod": "node dist/seed.js"
   },
   "dependencies": {
     "@schoolbridge/shared": "*",
