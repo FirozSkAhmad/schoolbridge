@@ -36,7 +36,7 @@ await call('POST', '/students', accessToken, {
   rollNo: 1,
   name: 'Test Student',
   sectionId: section._id,
-  guardians: [{ name: 'Test Parent', relation: 'Mother', phone: '9876512345' }],
+  guardians: [{ name: 'Test Parent', relation: 'Mother', phone: `97${phone.slice(2)}` }],
 });
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -96,7 +96,7 @@ if (await checkPage('WhatsApp preview')) {
   try {
     await page.getByPlaceholder(/Type a message/).fill('Hi');
     await page.getByRole('button', { name: 'Send', exact: true }).click({ timeout: 5000 });
-    await page.getByText(/Namaste Test Parent/).waitFor({ timeout: 10000 });
+    await page.getByText(/Namaste Test Parent/).first().waitFor({ timeout: 10000 });
   } catch (e) {
     failures.push(`WhatsApp preview chat: ${e.message.split('\n')[0]}`);
   }
