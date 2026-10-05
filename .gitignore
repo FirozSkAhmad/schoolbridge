@@ -4,3 +4,7 @@ coverage/
 .env
 *.log
 .data/
+
+# Local Redis snapshot
+dump.rdb
+state.json
