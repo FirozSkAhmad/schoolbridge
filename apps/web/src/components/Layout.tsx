@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router-dom';
 import type { Permission } from '@schoolbridge/shared';
 import { useAuth } from '../lib/auth';
 import { useServer } from '../lib/server';
+import { ErrorBoundary } from './ErrorBoundary';
 
 const ICONS = {
   home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1v-9.5Z',
@@ -199,7 +200,9 @@ export function Layout({ children }: { children: ReactNode }) {
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700">{initials(me!.user.name)}</div>
         </header>
         <Banners />
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:py-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5 sm:px-6 lg:py-8">
+          <ErrorBoundary key={location.pathname}>{children}</ErrorBoundary>
+        </main>
       </div>
     </div>
   );

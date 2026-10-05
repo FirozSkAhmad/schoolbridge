@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './lib/auth';
 import { health } from './lib/api';
+import { reloadIfOutdated } from './lib/refresh';
 import { ServerContext, type ServerInfo } from './lib/server';
 import { Spinner } from './components/ui';
 import { Layout } from './components/Layout';
@@ -28,7 +29,7 @@ export function App() {
 
   useEffect(() => {
     health()
-      .then((h) => setServer({ whatsapp: h.whatsapp, preview: Boolean(h.preview), database: h.database ?? 'connected', otp: Boolean(h.otp), signup: Boolean(h.signup) }))
+      .then((h) => !reloadIfOutdated(h.web) && setServer({ whatsapp: h.whatsapp, preview: Boolean(h.preview), database: h.database ?? 'connected', otp: Boolean(h.otp), signup: Boolean(h.signup) }))
       .catch(() => setServer({ whatsapp: 'mock', preview: false, database: 'connected', otp: false, signup: false }));
   }, []);
 

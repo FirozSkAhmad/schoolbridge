@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -29,6 +29,12 @@ export function createApp() {
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => ((req as any).rawBody = buf) }));
   if (config.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
 
+  // In production one service serves both the API and the built staff app (same origin, no CORS).
+  const webDist = config.WEB_DIST_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+  const serveWeb = config.NODE_ENV !== 'test' && existsSync(resolve(webDist, 'index.html'));
+  // Which build of the staff app this server has, so a browser running an older saved copy can tell.
+  const webBuild = serveWeb ? (readFileSync(resolve(webDist, 'index.html'), 'utf8').match(/\/assets\/index-([\w-]+)\.js/)?.[1] ?? null) : null;
+
   app.get('/health', (_req, res) =>
     res.json({
       ok: true,
@@ -38,6 +44,7 @@ export function createApp() {
       database: embeddedDb ? 'built-in' : 'connected',
       otp: otpAvailable,
       signup: config.ALLOW_SCHOOL_SIGNUP,
+      web: webBuild,
     }),
   );
 
@@ -59,9 +66,7 @@ export function createApp() {
   api.use('/messages', messagesRouter);
   app.use('/api/v1', api);
 
-  // In production one service serves both the API and the built staff app (same origin, no CORS).
-  const webDist = config.WEB_DIST_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist');
-  if (config.NODE_ENV !== 'test' && existsSync(resolve(webDist, 'index.html'))) {
+  if (serveWeb) {
     app.use(
       express.static(webDist, {
         index: false,

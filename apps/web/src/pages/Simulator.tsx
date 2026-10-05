@@ -26,6 +26,9 @@ function dev(path: string, body?: unknown) {
   return body === undefined ? api.get(url) : api.post(url, body);
 }
 
+/** A number no school knows, to see what a stranger gets from the bot. */
+const UNREGISTERED = '+919876500099';
+
 const QUICK_REPLY_LABELS: Record<string, string> = { TALK: 'Talk to school' };
 const quickLabel = (p: string) => QUICK_REPLY_LABELS[p] ?? (p.startsWith('ATTENDANCE:') ? 'Check attendance' : p.startsWith('RESULT:') ? 'View report card' : p);
 
@@ -38,13 +41,13 @@ export function SimulatorPage() {
   const [busy, setBusy] = useState(false);
   const [inbox, setInbox] = useState<Set<string>>(new Set());
   const [info, setInfo] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     dev('/parents')
       .then((p) => {
         setParents(p);
-        if (p[0]) setPhone(p[0].phone);
+        setPhone(p[0]?.phone ?? UNREGISTERED);
       })
       .catch((e) => setErr(e.message));
   }, []);
@@ -101,7 +104,8 @@ export function SimulatorPage() {
     }
   }
 
-  useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [chat]);
+  // Keep the newest message in view without scrolling the whole page.
+  useEffect(() => box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' }), [chat]);
 
   async function send(msg: { text?: string; replyId?: string; replyTitle?: string }) {
     setErr(null);
@@ -138,7 +142,7 @@ export function SimulatorPage() {
             {p.name} ({p.children.join(', ')}) {p.phone}
           </option>
         ))}
-        <option value="+919876500099">Unregistered number +919876500099</option>
+        <option value={UNREGISTERED}>Unregistered number {UNREGISTERED}</option>
       </select>
 
       <div className="overflow-hidden rounded-2xl border border-slate-300 shadow-lg">
@@ -149,10 +153,10 @@ export function SimulatorPage() {
             <div className="text-xs opacity-80">{parent ? `You are ${parent.name}` : 'Unregistered parent'}</div>
           </div>
         </div>
-        <div className="h-[28rem] space-y-2 overflow-y-auto bg-[#efe7dd] p-3">
+        <div ref={box} className="h-[28rem] space-y-2 overflow-y-auto bg-[#efe7dd] p-3">
           {chat.length === 0 && (
             <div className="mt-20 text-center text-xs text-slate-500">
-              {parents.length ? 'Say “Hi” to start. Absence alerts sent to this parent will also show here.' : 'Add students and parents first, then chat as one of them here.'}
+              {parents.length ? 'Say “Hi” to start. Absence alerts sent to this parent will also show here.' : 'No parents added yet. Say “Hi” to see what an unknown number gets, or add students and parents to chat as one of them.'}
             </div>
           )}
           {chat.map((b) => (
@@ -207,7 +211,6 @@ export function SimulatorPage() {
               </div>
             </div>
           ))}
-          <div ref={end} />
         </div>
         <form
           className="flex gap-2 bg-[#f0f0f0] p-2"
