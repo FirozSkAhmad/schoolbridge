@@ -20,7 +20,7 @@ const Env = z.object({
   // WhatsApp Cloud API. In "mock" mode nothing leaves the server: messages are logged
   // and kept in an in-memory outbox you can read at GET /api/v1/dev/whatsapp/outbox.
   WHATSAPP_MODE: z.enum(['mock', 'cloud']).default('mock'),
-  WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  WHATSAPP_API_VERSION: z.string().default('v25.0'),
   WHATSAPP_PHONE_NUMBER_ID: z.string().default(''),
   // Only needed by the setup script (creating templates, subscribing webhooks).
   WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().default(''),
