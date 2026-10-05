@@ -1,0 +1,95 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
+import { Floor, Notice, Section, audit } from '../models/index.js';
+import { ctx, type AuthContext } from '../middleware/auth.js';
+import { enqueue } from '../services/queue.js';
+import { withLiveStats } from '../services/notices.js';
+
+export const noticesRouter = Router();
+
+const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
+const NoticeBody = z.object({
+  title: z.string().min(2).max(120),
+  body: z.string().min(2).max(2000),
+  attachmentUrl: z.string().url().optional().or(z.literal('')),
+  audience: z.object({ type: z.enum(['school', 'floor', 'section']), ids: z.array(objectId).default([]) }),
+});
+
+/** Blueprint §4: admin anything; floor in-charge own floors (or sections on them); class teacher own section. */
+async function assertAudience(a: AuthContext, audience: z.infer<typeof NoticeBody>['audience']) {
+  if (audience.type !== 'school' && !audience.ids.length) throw badRequest('Choose at least one floor or class');
+  if (a.scope.all) return;
+  if (audience.type === 'school') throw forbidden('Only an admin can send a notice to the whole school');
+  if (audience.type === 'floor') {
+    if (!audience.ids.every((id) => a.scope.floorIds.includes(id))) throw forbidden('You can only send notices to your own floors');
+    return;
+  }
+  const allowed = new Set([...a.scope.floorSectionIds, ...a.scope.classSectionIds]);
+  if (!audience.ids.every((id) => allowed.has(id))) throw forbidden('You can only send notices to your own classes');
+}
+
+function canSendNotices(a: AuthContext) {
+  return a.roles.some((r) => r === 'admin' || r === 'floor_incharge' || r === 'class_teacher');
+}
+
+async function audienceLabel(schoolId: unknown, audience: { type: string; ids?: unknown[] }) {
+  if (audience.type === 'school') return 'Whole school';
+  if (audience.type === 'floor') return (await Floor.find({ _id: { $in: audience.ids }, schoolId }).lean()).map((f) => f.name).join(', ');
+  return (await Section.find({ _id: { $in: audience.ids }, schoolId }).lean()).map((s) => `${s.grade}-${s.name}`).join(', ');
+}
+
+noticesRouter.get('/', async (req, res) => {
+  const a = ctx(req);
+  const filter: Record<string, unknown> = { schoolId: a.school._id };
+  if (!a.scope.all) {
+    // Staff see notices they wrote plus anything that reaches their sections.
+    filter.$or = [
+      { createdBy: a.user._id },
+      { status: 'published', 'audience.type': 'school' },
+      { status: 'published', 'audience.type': 'floor', 'audience.ids': { $in: a.scope.floorIds } },
+      { status: 'published', 'audience.type': 'section', 'audience.ids': { $in: a.scope.sectionIds } },
+    ];
+  }
+  const notices = await withLiveStats(await Notice.find(filter).sort({ createdAt: -1 }).limit(200).populate('createdBy', 'name').lean());
+  res.json(await Promise.all(notices.map(async (n) => ({ ...n, audienceLabel: await audienceLabel(a.school._id, n.audience as any) }))));
+});
+
+noticesRouter.post('/', async (req, res) => {
+  const a = ctx(req);
+  if (!canSendNotices(a)) throw forbidden();
+  const body = NoticeBody.parse(req.body);
+  await assertAudience(a, body.audience);
+  const notice = await Notice.create({ ...body, attachmentUrl: body.attachmentUrl || undefined, schoolId: a.school._id, createdBy: a.user._id, status: 'draft' });
+  res.status(201).json(notice);
+});
+
+noticesRouter.put('/:id', async (req, res) => {
+  const a = ctx(req);
+  const notice = await Notice.findOne({ _id: req.params.id, schoolId: a.school._id });
+  if (!notice) throw notFound('Notice not found');
+  if (notice.status !== 'draft') throw badRequest('A published notice cannot be edited');
+  if (!a.scope.all && String(notice.createdBy) !== String(a.user._id)) throw forbidden();
+  const body = NoticeBody.partial().parse(req.body);
+  if (body.audience) await assertAudience(a, body.audience);
+  notice.set(body);
+  await notice.save();
+  res.json(notice);
+});
+
+noticesRouter.post('/:id/publish', async (req, res) => {
+  const a = ctx(req);
+  const notice = await Notice.findOne({ _id: req.params.id, schoolId: a.school._id });
+  if (!notice) throw notFound('Notice not found');
+  if (!a.scope.all && String(notice.createdBy) !== String(a.user._id)) throw forbidden();
+  if (notice.status === 'published') throw badRequest('Already published');
+  await assertAudience(a, { type: notice.audience!.type as any, ids: (notice.audience!.ids ?? []).map(String) });
+  const { sendWhatsApp } = z.object({ sendWhatsApp: z.boolean().default(true) }).parse(req.body ?? {});
+  notice.status = 'published';
+  notice.publishedAt = new Date();
+  await notice.save();
+  // Parents can always read it via the bot; the broadcast is optional to save costs (blueprint §11).
+  if (sendWhatsApp) await enqueue('broadcasts', 'notice', { noticeId: String(notice._id) });
+  await audit({ schoolId: a.school._id, userId: a.user._id, action: 'notice.publish', entity: 'Notice', entityId: notice._id, after: { sendWhatsApp } });
+  res.json(notice);
+});

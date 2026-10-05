@@ -1,0 +1,31 @@
+{
+  "name": "schoolbridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "WhatsApp-first attendance and parent communication for schools",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @schoolbridge/api",
+    "dev:worker": "npm run worker -w @schoolbridge/api",
+    "dev:web": "npm run dev -w @schoolbridge/web",
+    "seed": "npm run seed -w @schoolbridge/api",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.20.0",
+    "eslint": "^9.20.0",
+    "typescript": "~5.8.3",
+    "typescript-eslint": "^8.24.0",
+    "globals": "^15.15.0"
+  },
+  "type": "module"
+}
