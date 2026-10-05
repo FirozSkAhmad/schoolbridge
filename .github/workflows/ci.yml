@@ -25,3 +25,19 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # The hosted demo (render.yaml) runs on an in-memory MongoDB; make sure it boots and serves the demo school.
+      - name: Demo mode boots
+        run: |
+          npm run demo:prepare -w @schoolbridge/api
+          NODE_ENV=production DEMO_MODE=true PORT=4100 \
+            JWT_SECRET=ci-demo-access-secret-123456 JWT_REFRESH_SECRET=ci-demo-refresh-secret-123456 \
+            npm run start > demo.log 2>&1 &
+          trap 'cat demo.log' EXIT
+          for i in $(seq 1 60); do curl -sf localhost:4100/health > /dev/null && break; sleep 2; done
+          curl -sf localhost:4100/health | grep -q '"demo":true'
+          TOKEN=$(curl -sf -X POST localhost:4100/api/v1/auth/password -H 'Content-Type: application/json' \
+            -d '{"phone":"9000000001","password":"demo1234"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
+          curl -sf localhost:4100/api/v1/attendance/today -H "Authorization: Bearer $TOKEN" | grep -q '"tiles"'
+          curl -sf localhost:4100/api/v1/dev/whatsapp/parents | grep -q '"phone"'
+          curl -sf localhost:4100/ | grep -q 'id="root"'
+          echo "Demo is up"

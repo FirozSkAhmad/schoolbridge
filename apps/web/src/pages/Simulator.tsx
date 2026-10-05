@@ -21,10 +21,10 @@ interface Bubble {
   filename?: string;
 }
 
-const DEV = (import.meta.env.VITE_API_URL ?? '') + '/api/v1/dev/whatsapp';
+const DEV = (import.meta.env.VITE_API_URL ?? '') + '/api/v1/dev';
 
 async function dev(path: string, init?: RequestInit) {
-  const res = await fetch(`${DEV}${path}`, { headers: { 'Content-Type': 'application/json' }, ...init });
+  const res = await fetch(`${DEV}${path.startsWith('/jobs') ? '' : '/whatsapp'}${path}`, { headers: { 'Content-Type': 'application/json' }, ...init });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? 'Request failed');
   return data;
@@ -40,6 +40,8 @@ export function SimulatorPage() {
   const [text, setText] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inbox, setInbox] = useState<Set<string>>(new Set());
+  const [info, setInfo] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,13 +53,57 @@ export function SimulatorPage() {
       .catch((e) => setErr(e.message));
   }, []);
 
-  // Load messages the school already sent this parent (absence alerts, results, notices).
+  // Load messages the school already sent this parent (absence alerts, results, notices),
+  // then keep checking so an alert shows up the moment the grace window ends.
   useEffect(() => {
     if (!phone) return;
-    dev(`/outbox?phone=${encodeURIComponent(phone)}`)
-      .then((entries: any[]) => setChat(entries.reverse().map((e) => ({ ...e, from: 'school', text: e.preview }))))
-      .catch(() => undefined);
+    let first = true;
+    const load = () =>
+      dev(`/outbox?phone=${encodeURIComponent(phone)}`)
+        .then((entries: any[]) => {
+          const school = entries.reverse().map((e) => ({ ...e, from: 'school' as const, text: e.preview }));
+          if (first) setChat(school);
+          else setChat((c) => [...c, ...school.filter((e) => !c.some((b) => b.id === e.id))]);
+          first = false;
+        })
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
   }, [phone]);
+
+  // Which parents have messages from school, so they can be listed first.
+  useEffect(() => {
+    const load = () =>
+      dev('/outbox')
+        .then((entries: any[]) => setInbox(new Set(entries.map((e) => e.to))))
+        .catch(() => undefined);
+    load();
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, []);
+
+  /** Skip the grace window, then open the chat of the parent who got the newest absence alert. */
+  async function sendAlertsNow() {
+    setErr(null);
+    setInfo(null);
+    try {
+      const { promoted } = await dev('/jobs/run-alerts-now', { method: 'POST' });
+      if (!promoted) {
+        setInfo('No alerts are waiting. Mark a student absent in the staff app first.');
+        return;
+      }
+      setInfo(`Sending ${promoted} alert${promoted === 1 ? '' : 's'}…`);
+      await new Promise((r) => setTimeout(r, 2500));
+      const entries: any[] = await dev('/outbox');
+      setInbox(new Set(entries.map((e) => e.to)));
+      const latest = entries.find((e) => e.template === 'absence_alert');
+      if (latest) setPhone(latest.to);
+      setInfo(`Sent ${promoted} alert${promoted === 1 ? '' : 's'}. Showing the newest one.`);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
 
   useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [chat]);
 
@@ -89,10 +135,18 @@ export function SimulatorPage() {
         </Link>
       </div>
       <ErrorBox error={err} />
+      <div className="mb-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
+        <p className="text-slate-600">Absence alerts wait out the grace window before they go. To see one now:</p>
+        <button className="btn-secondary mt-2 w-full" onClick={sendAlertsNow}>
+          Send waiting absence alerts now
+        </button>
+        {info && <p className="mt-2 text-xs text-slate-500">{info}</p>}
+      </div>
       <label className="label">Chat as parent</label>
       <select className="input mb-3" value={phone} onChange={(e) => setPhone(e.target.value)}>
-        {parents.map((p) => (
+        {[...parents].sort((a, b) => Number(inbox.has(b.phone)) - Number(inbox.has(a.phone))).map((p) => (
           <option key={p.phone} value={p.phone}>
+            {inbox.has(p.phone) ? '● ' : ''}
             {p.name} ({p.children.join(', ')}) {p.phone}
           </option>
         ))}

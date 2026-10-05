@@ -22,12 +22,14 @@ export function App() {
   // isn't redirected away before we know.
   const [mock, setMock] = useState<boolean | null>(null);
   const [testMode, setTestMode] = useState(false);
+  const [demo, setDemo] = useState(false);
 
   useEffect(() => {
     health()
       .then((h) => {
         setMock(Boolean(h.simulator));
         setTestMode(h.whatsapp === 'mock');
+        setDemo(Boolean(h.demo));
       })
       .catch(() => setMock(false));
   }, []);
@@ -48,7 +50,7 @@ export function App() {
             )
           }
         />
-        <Route path="*" element={<LoginPage mock={mock} />} />
+        <Route path="*" element={<LoginPage mock={mock} demo={demo} />} />
       </Routes>
     );
   }
@@ -102,7 +104,7 @@ export function App() {
       </header>
       {testMode && (
         <div className="bg-amber-50 py-1 text-center text-xs text-amber-800">
-          WhatsApp is in test mode: no real messages are sent.{mock && ' See them in the parent simulator.'}
+          {demo ? 'Demo school with made-up data. It resets when the server restarts. ' : ''}WhatsApp is in test mode: no real messages are sent.{mock && ' See them in the parent simulator.'}
         </div>
       )}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5">

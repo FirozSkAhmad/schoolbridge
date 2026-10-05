@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, download } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useApi } from '../lib/hooks';
@@ -22,11 +23,13 @@ export function ReportsPage() {
   const { me } = useAuth();
   const onlyPeriod = me!.user.roles.every((r) => r === 'period_teacher');
   const available = onlyPeriod ? REPORTS.filter((r) => r.key === 'daily') : REPORTS;
-  const [key, setKey] = useState(available[0].key);
+  const [params] = useSearchParams();
+  const requested = available.find((r) => r.key === params.get('report'))?.key;
+  const [key, setKey] = useState(requested ?? available[0].key);
   const def = REPORTS.find((r) => r.key === key)!;
   const floors = useApi<any[]>('/floors');
   const exams = useApi<any[]>(def.filters.includes('exam') ? '/exams' : null, [key]);
-  const [f, setF] = useState<Record<string, string>>({ date: today(), from: daysAgo(30), to: today(), month: today().slice(0, 7), threshold: String(me!.school.settings?.lowAttendanceThreshold ?? 75) });
+  const [f, setF] = useState<Record<string, string>>({ date: today(), from: params.get('from') ?? daysAgo(30), to: today(), month: today().slice(0, 7), threshold: String(me!.school.settings?.lowAttendanceThreshold ?? 75) });
   const [report, setReport] = useState<any | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,6 +58,11 @@ export function ReportsPage() {
   }
   const dl = (format: 'xlsx' | 'pdf') => download(`/reports/${key}?${query()}&format=${format}`, `${key}.${format}`).catch((e) => setErr(e.message));
   const set = (k: string, v: string) => setF({ ...f, [k]: v });
+
+  // Opened from a dashboard link: show that report straight away.
+  useEffect(() => {
+    if (requested) run();
+  }, []);
 
   return (
     <div>

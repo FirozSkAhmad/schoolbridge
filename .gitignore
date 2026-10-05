@@ -8,3 +8,6 @@ coverage/
 # Local Redis snapshot
 dump.rdb
 state.json
+
+# MongoDB binary for DEMO_MODE (npm run demo:prepare)
+.mongodb-binaries/

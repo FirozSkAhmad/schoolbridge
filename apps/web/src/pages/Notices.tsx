@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { useApi } from '../lib/hooks';
@@ -97,7 +97,21 @@ function Compose({ me, floors, onClose, onDone }: { me: any; floors: any[]; onCl
   const [preview, setPreview] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [parents, setParents] = useState<number | null>(null);
   const toggle = (id: string) => setIds((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
+
+  useEffect(() => {
+    setParents(null);
+    if (type !== 'school' && !ids.length) return;
+    let live = true;
+    api
+      .post('/notices/audience-count', { audience: { type, ids: type === 'school' ? [] : ids } })
+      .then((r) => live && setParents(r.parents))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [type, ids.join(',')]);
 
   async function send() {
     setBusy(true);
@@ -163,6 +177,11 @@ function Compose({ me, floors, onClose, onDone }: { me: any; floors: any[]; onCl
             <input type="checkbox" checked={sendWhatsApp} onChange={(e) => setSendWhatsApp(e.target.checked)} />
             Also send as a WhatsApp message (costs about ₹0.12 per parent)
           </label>
+          {sendWhatsApp && parents !== null && (
+            <p className="text-sm text-slate-500">
+              Reaches <b>{parents}</b> parent{parents === 1 ? '' : 's'} on WhatsApp, about ₹{Math.ceil(parents * 0.12)}.
+            </p>
+          )}
           <button className="btn-primary w-full" disabled={!title || !body || (type !== 'school' && !ids.length)} onClick={() => setPreview(true)}>
             Preview
           </button>
@@ -177,7 +196,7 @@ function Compose({ me, floors, onClose, onDone }: { me: any; floors: any[]; onCl
               Edit
             </button>
             <button className="btn-primary flex-1" onClick={send} disabled={busy}>
-              {busy ? 'Sending…' : 'Publish'}
+              {busy ? 'Sending…' : sendWhatsApp && parents !== null ? `Send to ${parents} parent${parents === 1 ? '' : 's'}` : 'Publish'}
             </button>
           </div>
         </div>

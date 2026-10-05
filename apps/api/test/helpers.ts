@@ -4,7 +4,7 @@ import { connectDb, disconnectDb } from '../src/lib/db.js';
 import { closeRedis, redis } from '../src/lib/redis.js';
 import { closeQueues } from '../src/services/queue.js';
 import { startWorkers, stopWorkers } from '../src/jobs/index.js';
-import { seedDemo } from '../src/scripts/seed.js';
+import { seedDemo } from '../src/services/demoData.js';
 
 export const app = createApp();
 export type Seed = Awaited<ReturnType<typeof seedDemo>>;

@@ -4,7 +4,7 @@ import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { Floor, Notice, Section, audit } from '../models/index.js';
 import { ctx, type AuthContext } from '../middleware/auth.js';
 import { enqueue } from '../services/queue.js';
-import { withLiveStats } from '../services/notices.js';
+import { noticeRecipients, withLiveStats } from '../services/notices.js';
 
 export const noticesRouter = Router();
 
@@ -53,6 +53,16 @@ noticesRouter.get('/', async (req, res) => {
   }
   const notices = await withLiveStats(await Notice.find(filter).sort({ createdAt: -1 }).limit(200).populate('createdBy', 'name').lean());
   res.json(await Promise.all(notices.map(async (n) => ({ ...n, audienceLabel: await audienceLabel(a.school._id, n.audience as any) }))));
+});
+
+/** How many parents a WhatsApp broadcast to this audience would reach, for the composer's button. */
+noticesRouter.post('/audience-count', async (req, res) => {
+  const a = ctx(req);
+  if (!canSendNotices(a)) throw forbidden();
+  const { audience } = NoticeBody.pick({ audience: true }).parse(req.body);
+  await assertAudience(a, audience);
+  const parents = await noticeRecipients(a.school._id, audience, Boolean(a.school.settings?.requireOptIn));
+  res.json({ parents: parents.length });
 });
 
 noticesRouter.post('/', async (req, res) => {

@@ -29,7 +29,7 @@ export function createApp() {
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => ((req as any).rawBody = buf) }));
   if (config.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
 
-  app.get('/health', (_req, res) => res.json({ ok: true, whatsapp: config.WHATSAPP_MODE, simulator: devRoutesEnabled }));
+  app.get('/health', (_req, res) => res.json({ ok: true, whatsapp: config.WHATSAPP_MODE, simulator: devRoutesEnabled, demo: config.DEMO_MODE }));
 
   app.use('/webhooks/whatsapp', webhookRouter);
 

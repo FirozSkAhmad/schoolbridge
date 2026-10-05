@@ -192,7 +192,7 @@ function menu(parentName: string, childName?: string, multipleChildren = false):
     { id: 'menu:talk', title: 'Talk to school', description: 'Office number and hours' },
   ];
   if (multipleChildren) rows.push({ id: 'menu:switch', title: 'Switch child', description: childName ? `Now: ${childName}` : 'Choose a child' });
-  return { kind: 'list', header: 'SchoolBridge', body: `Hello ${parentName} 👋\nChoose an option:`, button: 'Menu', rows };
+  return { kind: 'list', header: 'SchoolBridge', body: `Namaste ${parentName} 🙏\nWhat would you like to see?`, button: 'Menu', rows };
 }
 
 function backToMenu(): OutboundMessage {

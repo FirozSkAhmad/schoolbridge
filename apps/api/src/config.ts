@@ -38,6 +38,10 @@ const Env = z.object({
   INLINE_WORKER: bool.default(false),
   // Expose /api/v1/dev/* helpers (WhatsApp simulator, outbox). Never in production.
   ENABLE_DEV_ROUTES: bool.default(false),
+  // Self-contained demo for showing SchoolBridge to a school: a throwaway in-memory database
+  // loaded with the demo school, mock WhatsApp and the parent simulator. Resets on every restart
+  // and never touches MONGODB_URI, so it cannot wipe a real school's data.
+  DEMO_MODE: bool.default(false),
   // Serve the built web app (apps/web/dist) from the API, so one service hosts everything.
   // Empty = auto-detect ../web/dist next to the API.
   WEB_DIST_DIR: z.string().default(''),
@@ -59,12 +63,15 @@ if (config.NODE_ENV === 'production') {
   if (config.ENABLE_DEV_ROUTES && config.WHATSAPP_MODE !== 'mock') {
     throw new Error('ENABLE_DEV_ROUTES only works with WHATSAPP_MODE=mock');
   }
+  if (config.DEMO_MODE && config.WHATSAPP_MODE !== 'mock') {
+    throw new Error('DEMO_MODE only works with WHATSAPP_MODE=mock');
+  }
   if (config.ENABLE_DEV_ROUTES) {
     console.warn('ENABLE_DEV_ROUTES is on: the parent simulator is public. Use this only with demo data, never a real school.');
   }
 }
 
-export const devRoutesEnabled = config.WHATSAPP_MODE === 'mock' && (config.ENABLE_DEV_ROUTES || config.NODE_ENV !== 'production');
+export const devRoutesEnabled = config.WHATSAPP_MODE === 'mock' && (config.DEMO_MODE || config.ENABLE_DEV_ROUTES || config.NODE_ENV !== 'production');
 
 export const allowedRecipients = config.WHATSAPP_ALLOWED_RECIPIENTS.split(',')
   .map((s) => s.trim())

@@ -32,18 +32,22 @@ export async function noticesForStudents(schoolId: Id, sectionIds: string[], lim
     .lean();
 }
 
+/** Parents a notice's WhatsApp broadcast reaches: one per phone, opted-in only when the school requires it. */
+export async function noticeRecipients(schoolId: Id, audience: { type: string; ids?: unknown[] }, requireOptIn: boolean) {
+  const sectionIds = await audienceSectionIds(schoolId, audience);
+  const students = await Student.find({ schoolId, sectionId: { $in: sectionIds }, active: true }, 'guardianIds').lean();
+  let guardians = await Guardian.find({ _id: { $in: students.flatMap((s) => s.guardianIds) } }).lean();
+  if (requireOptIn) guardians = guardians.filter((g) => g.whatsappOptIn?.at);
+  return [...new Map(guardians.map((g) => [g.phone, g])).values()];
+}
+
 /** Worker: fan a published notice out to every parent in the audience (one message per phone). */
 export async function broadcastNotice(noticeId: string) {
   const notice = await Notice.findById(noticeId);
   if (!notice || notice.status !== 'published') return { skipped: true };
   const school = await School.findById(notice.schoolId).lean();
   if (!school) return { skipped: true };
-  const sectionIds = await audienceSectionIds(notice.schoolId, notice.audience as any);
-  const students = await Student.find({ schoolId: notice.schoolId, sectionId: { $in: sectionIds }, active: true }, 'guardianIds sectionId').lean();
-  let guardians = await Guardian.find({ _id: { $in: students.flatMap((s) => s.guardianIds) } }).lean();
-  if (school.settings?.requireOptIn) guardians = guardians.filter((g) => g.whatsappOptIn?.at);
-
-  const unique = [...new Map(guardians.map((g) => [g.phone, g])).values()];
+  const unique = await noticeRecipients(notice.schoolId, notice.audience as any, Boolean(school.settings?.requireOptIn));
   await Notice.updateOne({ _id: notice._id }, { $set: { 'stats.recipients': unique.length } });
   let queued = 0;
   for (const g of unique) {

@@ -97,4 +97,4 @@ CI runs all four on every push and pull request.
 
 ## Deploying
 
-See [docs/deployment.md](docs/deployment.md). In short: MongoDB Atlas (Mumbai) + a Redis instance, the API and the worker as two services on Render or Railway, the web app on any static host.
+See [docs/deployment.md](docs/deployment.md). In short: `render.yaml` gives a free hosted demo in a few clicks (in-memory database with the demo school, `DEMO_MODE=true`). A real school runs the same single service on a paid plan with MongoDB Atlas (Mumbai) and a Redis that keeps its data.

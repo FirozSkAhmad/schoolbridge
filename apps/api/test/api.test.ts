@@ -227,6 +227,7 @@ describe('parent bot', () => {
     const menu = await say(solo.phone, { text: 'Hi' });
     expect(menu[0].kind).toBe('list');
     expect(menu[0].rows.map((r: any) => r.title)).toEqual(['Attendance', 'Report Card', 'Notices', 'Talk to school']);
+    expect(menu[0].preview).toContain(`Namaste ${solo.name}`);
 
     const att = await say(solo.phone, { replyId: 'menu:attendance' });
     expect(att[0].preview).toMatch(/This month/);
@@ -334,6 +335,18 @@ describe('notices', () => {
     expect((await api(teacher5BT).post('/notices', body)).status).toBe(403);
     expect((await api(periodT).post('/notices', { ...body, audience: { type: 'section', ids: [String(sec('5-B')._id)] } })).status).toBe(403);
     expect((await api(teacher5BT).post('/notices', { ...body, audience: { type: 'section', ids: [String(sec('5-A')._id)] } })).status).toBe(403);
+  });
+
+  it('counts the parents a notice would reach, within the sender\'s scope', async () => {
+    const audience = { type: 'section', ids: [String(sec('5-B')._id)] };
+    const count = await api(teacher5BT).post('/notices/audience-count', { audience });
+    expect(count.status).toBe(200);
+    const students = await Student.find({ sectionId: sec('5-B')._id, active: true }).lean();
+    const phones = new Set(
+      (await Guardian.find({ _id: { $in: students.flatMap((s) => s.guardianIds) }, 'whatsappOptIn.at': { $ne: null } }).lean()).map((g) => g.phone),
+    );
+    expect(count.body.parents).toBe(phones.size);
+    expect((await api(teacher5BT).post('/notices/audience-count', { audience: { type: 'school', ids: [] } })).status).toBe(403);
   });
 
   it('broadcasts a class notice once per parent phone', async () => {

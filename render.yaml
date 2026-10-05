@@ -1,14 +1,19 @@
-# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
-# One web service runs the API, the queue worker and the staff app; plus a Redis for the queue.
-# MongoDB comes from Atlas (Mumbai region) — paste its connection string when Render asks.
+# Render Blueprint for the hosted demo: Dashboard → New → Blueprint → pick this repo → Apply.
+# Or open https://render.com/deploy?repo=https://github.com/FirozSkAhmad/schoolbridge
+#
+# One free web service runs the API, the queue worker, the staff app and an in-memory MongoDB
+# loaded with the demo school (DEMO_MODE). A free Redis holds the queue. Nothing to fill in.
+# WhatsApp stays in test mode and the parent simulator is on. The demo resets on every restart.
+#
+# For a real school, see "Going live" in docs/deployment.md.
 
 services:
   - type: web
-    name: schoolbridge
+    name: schoolbridge-demo
     runtime: node
     region: singapore # closest Render region to India
-    plan: starter
-    buildCommand: npm ci --include=dev && npm run build
+    plan: free # sleeps after 15 idle minutes; the first visit after that takes about a minute
+    buildCommand: npm ci --include=dev && npm run build && npm run demo:prepare -w @schoolbridge/api
     startCommand: npm run start
     healthCheckPath: /health
     envVars:
@@ -16,45 +21,26 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
+      - key: DEMO_MODE
+        value: "true"
+      - key: WHATSAPP_MODE
+        value: mock
       - key: INLINE_WORKER
         value: "true"
       - key: JWT_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
-      - key: MONGODB_URI
-        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
-          name: schoolbridge-redis
+          name: schoolbridge-demo-redis
           property: connectionString
-      # Start in mock mode; switch to cloud once docs/meta-setup.md is done.
-      - key: WHATSAPP_MODE
-        value: mock
-      # Demo only: makes the parent simulator public. Never with a real school's data.
-      - key: ENABLE_DEV_ROUTES
-        value: "false"
-      - key: WHATSAPP_PHONE_NUMBER_ID
-        sync: false
-      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
-        sync: false
-      - key: WHATSAPP_ACCESS_TOKEN
-        sync: false
-      - key: WHATSAPP_APP_SECRET
-        sync: false
-      - key: WHATSAPP_VERIFY_TOKEN
-        generateValue: true
-      - key: WHATSAPP_ALLOWED_RECIPIENTS
-        sync: false
-      - key: WHATSAPP_ALLOW_ALL_RECIPIENTS
-        value: "false"
 
   - type: keyvalue
-    name: schoolbridge-redis
+    name: schoolbridge-demo-redis
     region: singapore
-    # Starter keeps data on disk, so a restart never drops alerts waiting in the queue.
-    plan: starter
+    plan: free
     # BullMQ needs keys never to be evicted.
     maxmemoryPolicy: noeviction
     ipAllowList: []
