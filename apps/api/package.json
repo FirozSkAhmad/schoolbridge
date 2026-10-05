@@ -12,7 +12,11 @@
     "build": "tsup",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "seed:prod": "node dist/seed.js"
+    "seed:prod": "node dist/seed.js",
+    "bootstrap": "tsx src/scripts/bootstrap.ts",
+    "bootstrap:prod": "node dist/bootstrap.js",
+    "whatsapp": "tsx src/scripts/whatsapp.ts",
+    "whatsapp:prod": "node dist/whatsapp.js"
   },
   "dependencies": {
     "@schoolbridge/shared": "*",

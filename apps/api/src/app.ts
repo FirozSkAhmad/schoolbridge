@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -26,7 +29,7 @@ export function createApp() {
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => ((req as any).rawBody = buf) }));
   if (config.NODE_ENV !== 'test') app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/health' } }));
 
-  app.get('/health', (_req, res) => res.json({ ok: true, whatsapp: config.WHATSAPP_MODE }));
+  app.get('/health', (_req, res) => res.json({ ok: true, whatsapp: config.WHATSAPP_MODE, simulator: devRoutesEnabled }));
 
   app.use('/webhooks/whatsapp', webhookRouter);
 
@@ -45,6 +48,20 @@ export function createApp() {
   api.use('/reports', reportsRouter);
   api.use('/messages', messagesRouter);
   app.use('/api/v1', api);
+
+  // In production one service serves both the API and the built staff app (same origin, no CORS).
+  const webDist = config.WEB_DIST_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+  if (config.NODE_ENV !== 'test' && existsSync(resolve(webDist, 'index.html'))) {
+    app.use(
+      express.static(webDist, {
+        index: false,
+        maxAge: '1h',
+        // The service worker and HTML must never be stale, or teachers keep an old app after a deploy.
+        setHeaders: (res, p) => /(sw\.js|registerSW\.js|\.html|\.webmanifest)$/.test(p) && res.setHeader('Cache-Control', 'no-cache'),
+      }),
+    );
+    app.get(/^\/(?!api\/|webhooks\/|health$).*/, (_req, res) => res.sendFile(resolve(webDist, 'index.html')));
+  }
 
   app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
   app.use(errorHandler);

@@ -1,7 +1,13 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: { server: 'src/server.ts', worker: 'src/worker.ts', seed: 'src/scripts/seed.ts' },
+  entry: {
+    server: 'src/server.ts',
+    worker: 'src/worker.ts',
+    seed: 'src/scripts/seed.ts',
+    bootstrap: 'src/scripts/bootstrap.ts',
+    whatsapp: 'src/scripts/whatsapp.ts',
+  },
   format: 'esm',
   target: 'node20',
   outDir: 'dist',

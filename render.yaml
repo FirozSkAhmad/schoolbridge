@@ -1,0 +1,60 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# One web service runs the API, the queue worker and the staff app; plus a Redis for the queue.
+# MongoDB comes from Atlas (Mumbai region) — paste its connection string when Render asks.
+
+services:
+  - type: web
+    name: schoolbridge
+    runtime: node
+    region: singapore # closest Render region to India
+    plan: starter
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: INLINE_WORKER
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: schoolbridge-redis
+          property: connectionString
+      # Start in mock mode; switch to cloud once docs/meta-setup.md is done.
+      - key: WHATSAPP_MODE
+        value: mock
+      # Demo only: makes the parent simulator public. Never with a real school's data.
+      - key: ENABLE_DEV_ROUTES
+        value: "false"
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_BUSINESS_ACCOUNT_ID
+        sync: false
+      - key: WHATSAPP_ACCESS_TOKEN
+        sync: false
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        generateValue: true
+      - key: WHATSAPP_ALLOWED_RECIPIENTS
+        sync: false
+      - key: WHATSAPP_ALLOW_ALL_RECIPIENTS
+        value: "false"
+
+  - type: keyvalue
+    name: schoolbridge-redis
+    region: singapore
+    # Starter keeps data on disk, so a restart never drops alerts waiting in the queue.
+    plan: starter
+    # BullMQ needs keys never to be evicted.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []

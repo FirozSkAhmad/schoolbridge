@@ -22,6 +22,8 @@ const Env = z.object({
   WHATSAPP_MODE: z.enum(['mock', 'cloud']).default('mock'),
   WHATSAPP_API_VERSION: z.string().default('v21.0'),
   WHATSAPP_PHONE_NUMBER_ID: z.string().default(''),
+  // Only needed by the setup script (creating templates, subscribing webhooks).
+  WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().default(''),
   WHATSAPP_ACCESS_TOKEN: z.string().default(''),
   WHATSAPP_APP_SECRET: z.string().default(''),
   WHATSAPP_VERIFY_TOKEN: z.string().default('dev-verify-token'),
@@ -36,6 +38,9 @@ const Env = z.object({
   INLINE_WORKER: bool.default(false),
   // Expose /api/v1/dev/* helpers (WhatsApp simulator, outbox). Never in production.
   ENABLE_DEV_ROUTES: bool.default(false),
+  // Serve the built web app (apps/web/dist) from the API, so one service hosts everything.
+  // Empty = auto-detect ../web/dist next to the API.
+  WEB_DIST_DIR: z.string().default(''),
 });
 
 const parsed = Env.safeParse(process.env);
@@ -50,10 +55,16 @@ if (config.NODE_ENV === 'production') {
   if (config.JWT_SECRET.startsWith('dev-only') || config.JWT_REFRESH_SECRET.startsWith('dev-only')) {
     throw new Error('Set JWT_SECRET and JWT_REFRESH_SECRET in production');
   }
-  if (config.ENABLE_DEV_ROUTES) throw new Error('ENABLE_DEV_ROUTES must be off in production');
+  // A hosted demo (seed data, mock WhatsApp) may turn the simulator on; real WhatsApp never can.
+  if (config.ENABLE_DEV_ROUTES && config.WHATSAPP_MODE !== 'mock') {
+    throw new Error('ENABLE_DEV_ROUTES only works with WHATSAPP_MODE=mock');
+  }
+  if (config.ENABLE_DEV_ROUTES) {
+    console.warn('ENABLE_DEV_ROUTES is on: the parent simulator is public. Use this only with demo data, never a real school.');
+  }
 }
 
-export const devRoutesEnabled = config.ENABLE_DEV_ROUTES || config.NODE_ENV !== 'production';
+export const devRoutesEnabled = config.WHATSAPP_MODE === 'mock' && (config.ENABLE_DEV_ROUTES || config.NODE_ENV !== 'production');
 
 export const allowedRecipients = config.WHATSAPP_ALLOWED_RECIPIENTS.split(',')
   .map((s) => s.trim())

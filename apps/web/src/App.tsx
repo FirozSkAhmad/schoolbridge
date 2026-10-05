@@ -18,12 +18,17 @@ import { SimulatorPage } from './pages/Simulator';
 
 export function App() {
   const { me, loading, logout, has } = useAuth();
-  // null until /health answers, so /simulator isn't redirected away before we know the mode.
+  // `mock` = the parent simulator is available. null until /health answers, so /simulator
+  // isn't redirected away before we know.
   const [mock, setMock] = useState<boolean | null>(null);
+  const [testMode, setTestMode] = useState(false);
 
   useEffect(() => {
     health()
-      .then((h) => setMock(h.whatsapp === 'mock'))
+      .then((h) => {
+        setMock(Boolean(h.simulator));
+        setTestMode(h.whatsapp === 'mock');
+      })
       .catch(() => setMock(false));
   }, []);
 
@@ -95,9 +100,9 @@ export function App() {
           ))}
         </nav>
       </header>
-      {mock && (
+      {testMode && (
         <div className="bg-amber-50 py-1 text-center text-xs text-amber-800">
-          WhatsApp is in test mode: no real messages are sent. See them in the parent simulator.
+          WhatsApp is in test mode: no real messages are sent.{mock && ' See them in the parent simulator.'}
         </div>
       )}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5">

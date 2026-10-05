@@ -12,7 +12,8 @@ npm workspaces: `apps/api` (Express + BullMQ worker, one codebase, two entrypoin
 - **Every document carries `schoolId`,** and every query is scoped through the middleware in `src/middleware/auth.ts` (`sectionFilter`, `assertSection`, `rolesForSection`). Do not filter by scope inside a route by hand.
 - **Alerts are idempotent.** The key is `schoolId:date:studentId:absence:phone` on `MessageLog.idempotencyKey` (unique). A student's parent never gets two alerts for the same day, whatever happens to the queue.
 - **Parents only ever see `published` data** — marks and notices both.
-- **WhatsApp is behind `services/whatsapp/client.ts`.** `WHATSAPP_MODE=mock` sends nothing and writes to a Redis outbox; `cloud` talks to Meta. Never add a code path that calls Meta directly, and never let cloud mode message a number outside `WHATSAPP_ALLOWED_RECIPIENTS` unless `WHATSAPP_ALLOW_ALL_RECIPIENTS` is set.
+- **WhatsApp is behind `services/whatsapp/client.ts`.** `WHATSAPP_MODE=mock` sends nothing and writes to a Redis outbox; `cloud` talks to Meta. Never add an app code path that calls Meta directly, and never let cloud mode message a number outside `WHATSAPP_ALLOWED_RECIPIENTS` unless `WHATSAPP_ALLOW_ALL_RECIPIENTS` is set. The one exception is the admin CLI `src/scripts/whatsapp.ts` (templates, webhook subscription, a test send), and its test send obeys the same allowlist.
+- **The parent simulator (`/api/v1/dev/*`) is unauthenticated** and lists parents. It only exists in mock mode, and in production only with `ENABLE_DEV_ROUTES=true` for a demo deployment. Never turn that on with a real school's data.
 - **Template bodies in `services/whatsapp/templates.ts` must match what is approved in WhatsApp Manager**, parameter for parameter. Changing one means resubmitting it (docs/meta-setup.md).
 - **Message counts come from `MessageLog`,** not from stored counters — see `withLiveStats`. Several workers update the same notice at once.
 

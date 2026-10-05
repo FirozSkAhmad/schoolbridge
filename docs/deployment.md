@@ -1,52 +1,52 @@
 # Deploying SchoolBridge
 
-One pilot school fits comfortably in the cheapest tier of everything here, around ₹2,000–4,000 a month in total.
+One pilot school fits comfortably in the cheapest paid tiers, around ₹2,000–4,000 a month in total.
 
-## Pieces
+## The quick way: Render Blueprint (about 15 minutes)
 
-| Piece | What to use | Notes |
-|---|---|---|
-| MongoDB | Atlas, region **ap-south-1 (Mumbai)** | Free M0 works for a pilot; M10 for real use. Keeps student data in India. |
-| Redis | Render Key Value, Railway Redis, or Upstash | Holds the alert queue and bot sessions. It must be durable enough that a restart does not lose queued alerts — Upstash's free tier is fine, an in-memory-only instance is not. |
-| API | Render / Railway web service | `npm ci && npm run build`, start `npm run start -w @schoolbridge/api`. |
-| Worker | Same repo, second service | Start `npm run start:worker -w @schoolbridge/api`. Or skip it and set `INLINE_WORKER=true` on the API — fine for one school. |
-| Web app | Vercel, Netlify, Cloudflare Pages | Static build of `apps/web`, `VITE_API_URL` pointing at the API. |
+The repo has a `render.yaml` that creates everything except the database: one web service that runs the API, the queue worker and the staff app together, and a Redis for the queue.
 
-## Environment
+1. **MongoDB Atlas** ([cloud.mongodb.com](https://cloud.mongodb.com)) → **Create** a cluster → provider AWS, region **Mumbai (ap-south-1)** so student data stays in India. M0 (free) is fine to start.
+   - **Database Access** → add a user with a long generated password.
+   - **Network Access** → **Allow access from anywhere** (`0.0.0.0/0`). Render's outbound IPs change; the password is what protects the database.
+   - **Connect → Drivers** → copy the connection string, put the password in, and add the database name before the `?`: `mongodb+srv://user:pass@cluster0.xxxx.mongodb.net/schoolbridge?retryWrites=true&w=majority`
+2. **Render** ([dashboard.render.com](https://dashboard.render.com)) → **New → Blueprint** → connect GitHub → pick the SchoolBridge repo → **Apply**.
+3. Render asks for the values marked `sync: false`. Paste the Atlas string into `MONGODB_URI`. Leave the `WHATSAPP_*` ones empty for now.
+4. Wait for the first deploy. The app is then at `https://schoolbridge-xxxx.onrender.com` — staff app, API and webhook all on that one address.
+5. Create the school and its first admin, from the service's **Shell** tab:
+   ```bash
+   npm run bootstrap:prod -w @schoolbridge/api -- --school "Sunrise Public School" --code SUNRISE --admin "Your Name" --phone 98XXXXXXXX --password 'a-long-password'
+   ```
+   Or, for a **demo** to show a principal, load the demo school instead with `npm run seed:prod -w @schoolbridge/api` (this wipes the database), and set `ENABLE_DEV_ROUTES=true` so the parent simulator works. Never do either on a database with a real school in it.
+6. Log in, then **Setup** (floors, classes, staff) → **Students → Import from Excel**.
 
-Set everything from `.env.example` on the API (and the worker, if separate). The ones that matter in production:
+Then follow [meta-setup.md](meta-setup.md) to turn on real WhatsApp. The webhook URL is `https://<your-render-address>/webhooks/whatsapp`, and the verify token is already generated in the service's **Environment** tab.
 
-```
-NODE_ENV=production
-MONGODB_URI=mongodb+srv://…        # Atlas, Mumbai
-REDIS_URL=rediss://…
-JWT_SECRET=<openssl rand -hex 32>
-JWT_REFRESH_SECRET=<another one>
-CORS_ORIGIN=https://school.yourdomain.com
-WHATSAPP_MODE=cloud                # see docs/meta-setup.md
-```
+### Running the WhatsApp setup on Render
 
-The server refuses to start in production with the default dev secrets, and `/api/v1/dev/*` does not exist there at all.
-
-## First run for a new school
-
-There is no self-serve signup yet. For each school:
+Once the five `WHATSAPP_*` values are set on the service, the same helper works from the **Shell** tab:
 
 ```bash
-# against the production database, once
-npm run seed            # ⚠️ wipes the database — demo data only, never on a live one
+npm run whatsapp:prod -w @schoolbridge/api -- setup
+npm run whatsapp:prod -w @schoolbridge/api -- test +9198XXXXXXXX
 ```
 
-For a real school, create the School, the first admin User (with a `passwordHash`) and the floors by hand in Atlas or a small script, then do everything else from the admin screens: classes, staff, then the student import.
+## Environment reference
 
-## Things to set up before the pilot
+Everything is in `.env.example`. In production the server refuses to start with the default dev JWT secrets (the blueprint generates real ones), and the parent simulator does not exist unless `ENABLE_DEV_ROUTES=true` together with `WHATSAPP_MODE=mock`.
 
-- **Backups.** Atlas does daily snapshots on M10; on M0 run `mongodump` on a schedule.
-- **Uptime check** on `GET /health`. If the API is down during the first period, teachers cannot mark attendance.
+## Running it elsewhere
+
+Any host that runs Node 20+ works: `npm ci --include=dev && npm run build`, then `npm start`. Point `MONGODB_URI` and `REDIS_URL` at your database and Redis. Redis must not evict keys (`maxmemory-policy noeviction`) and should persist to disk, or a restart can drop alerts waiting in the queue. To run the worker as its own process, set `INLINE_WORKER=false` on the API and start `npm run start:worker -w @schoolbridge/api` separately.
+
+## Before the pilot goes live
+
+- **Backups.** Atlas takes daily snapshots on M10; on M0 run `mongodump` on a schedule.
+- **Uptime check** on `GET /health`. If the app is down during the first period, teachers cannot mark attendance.
 - **Error tracking** (Sentry) on the API and the web app.
-- **A worker that is actually running.** If alerts stop going out, this is nearly always it. The dashboard's "alerts sent" tile is the quickest signal.
-- **Log retention.** `MessageLog` grows by a few thousand rows a month per school; that is nothing, but add a TTL index if you keep many schools.
+- **Know where alerts go missing.** If alerts stop, the worker is nearly always the cause. The dashboard's "alerts sent" tile is the quickest signal.
+- **Render's starter plan sleeps nothing**, but the free plan does: a sleeping service misses the first-period rush and Meta's webhooks. Do not run the pilot on a free web service.
 
-## Scaling notes for later
+## Later, with more schools
 
-The data model carries `schoolId` everywhere and every query is already scoped by it, so one deployment can serve many schools without changes. When that time comes: shard nothing, just move Redis and Mongo up a tier, run two API instances behind the load balancer, and give the worker its own instance. The queue (BullMQ) is the only stateful piece and it handles multiple workers already.
+Every document carries `schoolId` and every query is scoped by it, so one deployment serves many schools as is. When it is time: move Mongo and Redis up a tier, run two web instances, and give the worker its own service (`INLINE_WORKER=false` plus a Render background worker running `npm run start:worker -w @schoolbridge/api`).

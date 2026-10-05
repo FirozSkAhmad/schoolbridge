@@ -4,17 +4,29 @@ Everything in SchoolBridge runs without a Meta account (`WHATSAPP_MODE=mock`). T
 
 Start this early. Template approval usually takes minutes to a few hours, and business verification can take days.
 
+**The short version.** Only step 1 needs the Meta dashboard. Once the five values from it are in `apps/api/.env`, one command does steps 2 and most of 3:
+
+```bash
+npm run whatsapp -- setup                    # checks the token, connects webhooks, submits all templates
+npm run whatsapp -- templates                # run again later to see approval status
+npm run whatsapp -- test +9198XXXXXXXX       # Meta's hello_world to your own phone
+```
+
 ## 1. Create the app (15 minutes, free)
 
-1. Go to [developers.facebook.com](https://developers.facebook.com) → **My Apps** → **Create App** → type **Business**.
-2. In the app, **Add product** → **WhatsApp** → **Set up**.
-3. Meta gives you, free, under **WhatsApp → API Setup**:
-   - a **test phone number** you can send from,
-   - its **Phone number ID** → `WHATSAPP_PHONE_NUMBER_ID`,
-   - a **WhatsApp Business Account ID**,
-   - a temporary 24-hour access token.
-4. Add up to **5 recipient numbers** on the same page (your own phone, the principal's, a teacher's). The test number can only message these.
-5. **App settings → Basic → App secret** → `WHATSAPP_APP_SECRET`. This is what the server uses to verify that webhooks really came from Meta.
+1. Go to [developers.facebook.com/apps](https://developers.facebook.com/apps) → **Create App**.
+2. **App details**: name `SchoolBridge`, your contact email → **Next**.
+3. **Use cases**: pick **Connect with customers through WhatsApp** → **Next**.
+4. **Business**: choose your business portfolio, or **Create a business portfolio** (your name or your company's; it can be renamed later) → **Next** → **Create app**. Meta may ask for your Facebook password.
+5. On the app's dashboard, open **Use cases → Customize** (or **WhatsApp → API Setup** in the left menu). Meta creates a **test phone number** for you, free.
+6. On **API Setup**, under **Send and receive messages**:
+   - **To** → **Manage phone number list** → add your own WhatsApp number and confirm the code Meta sends. Up to 5 numbers; the test number can only message these. These go in `WHATSAPP_ALLOWED_RECIPIENTS`.
+   - Copy **Phone number ID** → `WHATSAPP_PHONE_NUMBER_ID`.
+   - Copy **WhatsApp Business Account ID** → `WHATSAPP_BUSINESS_ACCOUNT_ID`.
+   - **Generate access token** gives a 24-hour token → `WHATSAPP_ACCESS_TOKEN` for a first try (replace it with a permanent one below).
+7. **App settings → Basic → App secret → Show** → `WHATSAPP_APP_SECRET`. This is what the server uses to verify that webhooks really came from Meta.
+
+The two IDs are not secret. The token and the app secret are: keep them in `.env` or the host's secret settings, never in chat, email or the repository.
 
 ### A token that does not expire
 
@@ -29,7 +41,9 @@ The 24-hour token is only good for trying things out. For a real deployment:
 
 Any message the school *starts* (an absence alert, a result, a notice) must use an approved template. Replies to a parent's own message within 24 hours are free-form and free.
 
-In **WhatsApp Manager → Message templates → Create template**, create these four with these exact names. The body text must match `apps/api/src/services/whatsapp/templates.ts`, because the code fills `{{1}}`, `{{2}}` … in order.
+**Easiest:** `npm run whatsapp -- templates` submits all of them through the API, with sample values filled in, and prints each one's approval status. Run it again later to check.
+
+By hand instead: in **WhatsApp Manager → Message templates → Create template**, create these with these exact names. The body text must match `apps/api/src/services/whatsapp/templates.ts`, because the code fills `{{1}}`, `{{2}}` … in order.
 
 **absence_alert** — category **Utility**, language English
 > Dear Parent, {{1}} of Class {{2}} was marked absent today, {{3}}. If this is a mistake, please contact the class teacher. – {{4}}
@@ -66,12 +80,16 @@ The webhook is how parent replies and delivery statuses reach SchoolBridge. It n
 3. **Verify token**: any random string, the same one you put in `WHATSAPP_VERIFY_TOKEN`.
 4. Click **Verify and save** — the server answers Meta's handshake automatically.
 5. **Manage** → subscribe to the **messages** field. That one field covers inbound messages and delivery statuses.
+6. `npm run whatsapp -- subscribe` connects the app to your business account so those events are actually delivered (`setup` already did this).
+
+On Render the verify token is generated for you: copy `WHATSAPP_VERIFY_TOKEN` from the service's **Environment** tab into the webhook form.
 
 ## 4. Switch the server over
 
 ```bash
 WHATSAPP_MODE=cloud
 WHATSAPP_PHONE_NUMBER_ID=...      # from API Setup
+WHATSAPP_BUSINESS_ACCOUNT_ID=...  # from API Setup (only the setup script uses it)
 WHATSAPP_ACCESS_TOKEN=...         # system user token
 WHATSAPP_APP_SECRET=...           # App settings → Basic
 WHATSAPP_VERIFY_TOKEN=...         # same string as in the webhook form
