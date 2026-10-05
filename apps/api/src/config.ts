@@ -13,6 +13,8 @@ const Env = z.object({
   // With no MONGODB_URI, run MongoDB inside the server. Data is lost whenever the server restarts,
   // so this is only for trying SchoolBridge on a free host before a real database is connected.
   EMBEDDED_DB: bool.default(false),
+  // Older name for EMBEDDED_DB. Hosts set up before the rename may still have it.
+  DEMO_MODE: bool.default(false),
   // Let any school register itself from the login page.
   ALLOW_SCHOOL_SIGNUP: bool.default(true),
   REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
@@ -53,7 +55,7 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const config = parsed.data;
+export const config = { ...parsed.data, EMBEDDED_DB: parsed.data.EMBEDDED_DB || parsed.data.DEMO_MODE };
 
 if (config.NODE_ENV === 'production') {
   if (config.JWT_SECRET.startsWith('dev-only') || config.JWT_REFRESH_SECRET.startsWith('dev-only')) {
