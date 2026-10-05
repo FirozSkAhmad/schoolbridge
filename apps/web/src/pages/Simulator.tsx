@@ -168,15 +168,18 @@ export function SimulatorPage() {
                 {b.kind === 'document' ? (
                   <div>
                     <div className="flex items-center gap-2 rounded bg-slate-100 p-2">
-                      <span className="text-2xl">📄</span>
+                      <span className="shrink-0 text-2xl">📄</span>
+                      {/* File names have no spaces, so let them break anywhere rather than spill out of the bubble. */}
                       {b.documentBase64 ? (
-                        <a className="text-brand-700 underline" download={b.filename} href={`data:application/pdf;base64,${b.documentBase64}`}>
+                        <a className="min-w-0 break-all text-brand-700 underline" download={b.filename} href={`data:application/pdf;base64,${b.documentBase64}`}>
                           {b.filename}
                         </a>
                       ) : (
-                        <span>{b.filename}</span>
+                        <span className="min-w-0 break-all">{b.filename}</span>
                       )}
                     </div>
+                    {/* The caption parents see under the file, like "Aarav Sharma · Unit Test 1". */}
+                    {b.text?.includes('\n') && <div className="mt-1 whitespace-pre-wrap">{b.text.split('\n').slice(1).join('\n')}</div>}
                   </div>
                 ) : (
                   <div className="whitespace-pre-wrap">{(b.rows || b.buttons ? b.text.split('\n').filter((l) => !/^\d+\. |^\[/.test(l)).join('\n') : b.text.replace(/\n\[.*\]$/, ''))}</div>
