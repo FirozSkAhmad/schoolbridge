@@ -19,7 +19,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       <div className="flex min-h-[60vh] items-center justify-center p-6">
         <div className="card max-w-sm text-center">
           <h1 className="text-lg font-semibold">This page did not load properly</h1>
-          <p className="mt-1 text-sm text-slate-500">This can happen right after SchoolBridge is updated. Reloading fixes it.</p>
+          <p className="mt-1 text-sm text-slate-500">Reload to try again. If it keeps happening, send a screenshot of this box to the SchoolBridge team.</p>
           <button className="btn-primary mt-4 w-full" onClick={() => void loadLatestApp()}>
             Reload
           </button>

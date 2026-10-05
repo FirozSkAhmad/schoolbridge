@@ -94,9 +94,10 @@ npm run lint
 npm run typecheck
 npm test        # integration tests; need MongoDB and Redis running
 npm run build
+node apps/web/e2e/pages.mjs http://localhost:4000   # opens every page in a browser against a running server
 ```
 
-CI runs all four on every push and pull request.
+CI runs all of these on every push and pull request, the page check against the production build.
 
 ## Deploying
 

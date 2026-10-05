@@ -105,7 +105,9 @@ export function SimulatorPage() {
   }
 
   // Keep the newest message in view without scrolling the whole page.
-  useEffect(() => box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' }), [chat]);
+  useEffect(() => {
+    box.current?.scrollTo({ top: box.current.scrollHeight, behavior: 'smooth' });
+  }, [chat]);
 
   async function send(msg: { text?: string; replyId?: string; replyTitle?: string }) {
     setErr(null);

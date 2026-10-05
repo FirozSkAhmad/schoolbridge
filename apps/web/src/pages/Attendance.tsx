@@ -57,7 +57,9 @@ function TakeAttendance({ data, onDone }: { data: any; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [queued, setQueued] = useState(false);
 
-  useEffect(() => saveDraft(sectionId, data.date, marks), [marks, sectionId, data.date]);
+  useEffect(() => {
+    saveDraft(sectionId, data.date, marks);
+  }, [marks, sectionId, data.date]);
 
   const markedCount = students.filter((s) => marks[s._id]).length;
   const current = students.find((s) => !marks[s._id]);

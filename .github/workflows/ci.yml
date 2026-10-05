@@ -25,9 +25,11 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Install a browser for the page check
+        run: npx playwright install --with-deps chromium
       # The free hosted setup (render.yaml) runs on the built-in database when MONGODB_URI is empty.
-      # Make sure it boots, lets a school register and serves the staff app.
-      - name: Built-in database boots
+      # Make sure it boots, lets a school register, and every page of the staff app opens in a browser.
+      - name: Production build boots and every page loads
         run: |
           npm run db:prepare -w @schoolbridge/api
           NODE_ENV=production EMBEDDED_DB=true PORT=4100 MONGOMS_DEBUG=1 \
@@ -47,4 +49,4 @@ jobs:
           curl -sf localhost:4100/api/v1/me -H "Authorization: Bearer $TOKEN" | grep -q '"Principal"'
           curl -sf localhost:4100/api/v1/attendance/mine -H "Authorization: Bearer $TOKEN" | grep -q '"sections"'
           curl -sf localhost:4100/ | grep -q 'id="root"'
-          echo "Server is up"
+          node apps/web/e2e/pages.mjs http://localhost:4100
