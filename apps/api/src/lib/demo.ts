@@ -17,8 +17,8 @@ export async function startDemo() {
   const { MongoMemoryServer } = await import('mongodb-memory-server-core');
   const mongo = await MongoMemoryServer.create({
     binary: { downloadDir: demoBinaryDir() },
-    // Keep MongoDB small enough for a 512 MB instance.
-    instance: { dbName: 'schoolbridge-demo', args: ['--wiredTigerCacheSizeGB', '0.1'] },
+    // Keep MongoDB small enough for a 512 MB instance. 0.25 GB is the smallest cache MongoDB accepts.
+    instance: { dbName: 'schoolbridge-demo', args: ['--wiredTigerCacheSizeGB', '0.25'] },
   });
   const stop = () => mongo.stop().finally(() => process.exit(0));
   process.once('SIGTERM', stop);
